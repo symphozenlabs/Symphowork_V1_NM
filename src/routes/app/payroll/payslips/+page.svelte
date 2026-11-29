@@ -48,7 +48,7 @@ import PayslipList from "$lib/components/payroll/PayslipList.svelte";
                 Salary Statement History
               </CardTitle>
               <p class="text-xs text-muted">
-                Only finalized and approved payslips associated with your employee account are displayed
+                Only your own payslips with a recorded payment are displayed.
               </p>
             </div>
           </div>

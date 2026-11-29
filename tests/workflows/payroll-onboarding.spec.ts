@@ -5,13 +5,16 @@ test('payroll structure save keeps entered data after server rejection',async({p
   if(r.request().method()==='POST'){writes++;await r.fulfill({status:422,json:{success:false,error:{message:'Effective date is locked.'}}});return;}
   await r.fulfill({json:{success:true,periods:[],runs:[],employees:[],assignments:[],structures:[],components:[],profiles:[]}});
  });
- await page.goto('/?view=payroll');await page.getByRole('button',{name:'Salary structures & components'}).click();
- await page.getByPlaceholder('Structure name').fill('Engineering');
- await page.getByLabel('Structure effective date').fill('2026-10-20');
- await page.getByRole('button',{name:'Create draft structure',exact:true}).click();
- await expect(page.getByRole('alert')).toContainText('Effective date is locked.');
- await expect(page.getByPlaceholder('Structure name')).toHaveValue('Engineering');
- await expect(page.getByLabel('Structure effective date')).toHaveValue('2026-10-20');expect(writes).toBe(1);
+ await page.goto('/?view=payroll');
+ await page.getByRole('button',{name:'Salary structures & components'}).click();
+ await page.getByRole('button',{name:'Create salary structure'}).click();
+ await page.getByPlaceholder('e.g. Monthly Standard Salary').fill('Engineering');
+ await page.getByLabel('Effective from',{exact:true}).fill('2026-10-20');
+ await page.getByRole('button',{name:'Create draft',exact:true}).click();
+ await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Effective date is locked.');
+ await expect(page.getByPlaceholder('e.g. Monthly Standard Salary')).toHaveValue('Engineering');
+ await expect(page.getByLabel('Effective from',{exact:true})).toHaveValue('2026-10-20');
+ expect(writes).toBe(1);
 });
 test('employee creation and invitation failure can recover without creating a second profile',async({page})=>{
  const writes:{path:string;body:any}[]=[];let invites=0;
@@ -46,8 +49,32 @@ test('employee creation and invitation failure can recover without creating a se
 test('payroll rejected payment retains reference and payment modal',async({page})=>{
  let posts=0;
  await page.route('**/api/**',async r=>{
-  if(r.request().method()==='POST'){posts++;expect(r.request().url()).toContain('/runs/run-1/pay');expect(r.request().postDataJSON().paymentReference).toBe('FIXTURE-PAYMENT');await r.fulfill({status:409,json:{success:false,error:{message:'Payment cannot be recorded twice.'}}});return;}
-  await r.fulfill({json:{success:true,periods:[],runs:[{id:'run-1',runNumber:'RUN-1',status:'finalized',employeeCount:1,grossTotal:100,deductionTotal:0,netTotal:100,employerContributionTotal:0,warningCount:0,errorCount:0}],employees:[],assignments:[],structures:[],components:[],profiles:[]}});
+  const path=new URL(r.request().url()).pathname;
+  if(r.request().method()==='POST'){
+   posts++;
+   expect(path).toContain('/runs/run-1/employees/emp-1/pay');
+   expect(r.request().postDataJSON().paymentReference).toBe('FIXTURE-PAYMENT');
+   await r.fulfill({status:409,json:{success:false,error:{message:'This employee has already been marked Paid.'}}});
+   return;
+  }
+  if(path==='/api/app/payroll/runs/run-1'){
+   await r.fulfill({json:{
+    success:true,
+    run:{id:'run-1',runNumber:'RUN-1',status:'finalized',employeeCount:1,pendingPaymentCount:1,grossTotal:100,deductionTotal:0,netTotal:100,employerContributionTotal:0,warningCount:0,errorCount:0},
+    rows:[{employee:{id:'emp-1',displayName:'Ada Lovelace',employeeId:'EMP-1',userId:'u-1',joiningDate:'2026-01-01'},designationName:'Engineer',departmentName:'Eng',employeeRole:'EMPLOYEE',salaryStructureName:'Standard',runEmployee:{paymentStatus:'unpaid',paymentDate:null,paymentReference:null},snapshot:{grossEarnings:100,totalDeductions:0,netSalary:100,employerContributions:0,lopDays:0,payableDays:21,inputSnapshot:'{}',workingDays:21,presentDays:21,arrears:0},lineItems:[]}]
+   }});
+   return;
+  }
+  await r.fulfill({json:{success:true,periods:[],runs:[{id:'run-1',runNumber:'RUN-1',status:'finalized',employeeCount:1,pendingPaymentCount:1,grossTotal:100,deductionTotal:0,netTotal:100,employerContributionTotal:0,warningCount:0,errorCount:0}],employees:[],assignments:[],structures:[],components:[],profiles:[]}});
  });
- await page.goto('/?view=payroll');await page.getByRole('button',{name:'Record salary payment',exact:true}).click();await page.getByLabel('Payment Reference / UTR Number',{exact:true}).fill('FIXTURE-PAYMENT');await page.getByRole('button',{name:'Confirm & Record Payment'}).click();await expect(page.getByRole('alert')).toContainText('cannot be recorded twice');await expect(page.getByLabel('Payment Reference / UTR Number',{exact:true})).toHaveValue('FIXTURE-PAYMENT');await expect(page.getByRole('button',{name:'Confirm & Record Payment'})).toBeEnabled();expect(posts).toBe(1);
+ await page.goto('/?view=payroll');
+ await page.getByRole('button',{name:'6. Record payments'}).click();
+ await page.getByRole('button',{name:'Review calculations'}).click();
+ await page.getByRole('button',{name:'Mark Paid'}).click();
+ await page.getByLabel('Payment Reference / UTR Number (optional)').fill('FIXTURE-PAYMENT');
+ await page.getByRole('button',{name:'Confirm & Record Payment'}).click();
+ await expect(page.getByRole('dialog').getByRole('alert')).toContainText('already been marked Paid');
+ await expect(page.getByLabel('Payment Reference / UTR Number (optional)')).toHaveValue('FIXTURE-PAYMENT');
+ await expect(page.getByRole('button',{name:'Confirm & Record Payment'})).toBeEnabled();
+ expect(posts).toBe(1);
 });

@@ -11,7 +11,8 @@ export function can(context: Context | null, permission: string, organizationId?
  if (!context.organization || !context.membership || context.membership.status !== 'active' ||
      context.organization.id !== context.membership.organizationId ||
      organizationId && organizationId !== context.organization.id) return false;
- return context.role?.key === 'ORGANIZATION_OWNER' || context.permissions.includes(permission) ||
-   Boolean(context.role && ROLE_PERMISSIONS[context.role.key]?.some(p => p === permission));
+ const roleKey = context.role?.key === 'ORG_ADMIN' ? 'ORGANIZATION_OWNER' : context.role?.key === 'FINANCE_MANAGER' ? 'FINANCE_ADMIN' : context.role?.key;
+ return roleKey === 'ORGANIZATION_OWNER' || context.permissions.includes(permission) ||
+   Boolean(roleKey && ROLE_PERMISSIONS[roleKey]?.some(p => p === permission));
 }
 

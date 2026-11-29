@@ -42,8 +42,25 @@ import ConstellationHud from '$lib/components/hud/EcosystemConstellationHud.svel
 import NetworkHud from '$lib/components/hud/WorkforceNetworkHud.svelte';
 import AtsDashboard from '$lib/components/ats/AtsDashboard.svelte';
 import SubscriptionUsageManagement from '$lib/components/platform/SubscriptionUsageManagement.svelte';
+import AppShell from '$lib/components/layout/AppShell.svelte';
+import { ALL_PERMISSION_KEYS, ROLE_PERMISSIONS } from '$lib/domain/rbac/permissions';
 
-const view=new URLSearchParams(location.search).get('view');
+const params=new URLSearchParams(location.search);
+const view=params.get('view');
+const canMarkPaid=params.get('canMarkPaid')!=='false';
+const canViewMyPayslips=params.get('canViewMyPayslips')!=='false';
+const shellRole=params.get('role')||'EMPLOYEE';
+const compatRole=shellRole==='ORG_ADMIN'?'ORGANIZATION_OWNER':shellRole==='FINANCE_MANAGER'?'FINANCE_ADMIN':shellRole;
+const shellPerms=compatRole==='ORGANIZATION_OWNER'?[...ALL_PERMISSION_KEYS]:[...(ROLE_PERMISSIONS[compatRole]??[])];
+const shellContext={
+  user:{id:'u-1',email:'fixture@example.test',fullName:'Fixture User',platformRole:'NONE',mustChangePassword:false},
+  organization:{id:'org-1',name:'Acme Org',timezone:'UTC'},
+  membership:{organizationId:'org-1',status:'active'},
+  role:{id:'r-1',key:shellRole},
+  permissions:shellPerms,
+  navigationPermissions:shellPerms,
+  isDepartmentManager:false,
+};
 
 const sampleEmployee = {
   id: 'employee-1',
@@ -140,7 +157,9 @@ const sampleEmployee = {
 {:else if view==='expenses'}
   <Expenses/>
 {:else if view==='payroll'}
-  <Payroll/>
+  <Payroll {canMarkPaid} {canViewMyPayslips}/>
+{:else if view==='shell'}
+  <AppShell context={shellContext}><p>Shell fixture ready for {shellRole}</p></AppShell>
 {:else if view==='payslips'}
   <Payslips/>
 {:else if view==='attendance'}

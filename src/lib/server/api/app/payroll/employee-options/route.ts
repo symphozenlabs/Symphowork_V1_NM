@@ -1,23 +1,33 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { db } from "@/db/client";
-import { employees } from "@/db/schema";
+import { withTenantTransaction } from "@/db/client";
+import { departments, designations, employeePayrollProfiles, employees } from "@/db/schema";
 import { errorResponse, AppError } from "@/lib/errors";
 import { resolveTenantContext } from "@/modules/tenancy/context";
 import { authorize } from "@/modules/tenancy/authorization";
+import { requirePayrollManagementRole } from "@/modules/payroll/access";
+import { isOrganizationOwnerEmployee } from "@/modules/employees/service";
 
 export async function GET() {
   try {
     const tenant = await resolveTenantContext();
-    if (!tenant.organization) throw new AppError("FORBIDDEN", "Organization context is required.", 403);
+    requirePayrollManagementRole(tenant);
     await authorize({ organizationId: tenant.organization.id, permission: "payroll.view" });
 
-    const rows = await db
+    const availableEmployees = await withTenantTransaction(tenant.organization.id, async (tx) => {
+      const rows = await tx
       .select({
         id: employees.id,
         displayName: employees.displayName,
         employeeId: employees.employeeId,
+        joiningDate: employees.joiningDate,
+        designation: designations.name,
+        department: departments.name,
+        profileStatus: employeePayrollProfiles.status,
       })
       .from(employees)
+      .leftJoin(employeePayrollProfiles, and(eq(employeePayrollProfiles.employeeId, employees.id), eq(employeePayrollProfiles.organizationId, tenant.organization!.id)))
+      .leftJoin(designations, and(eq(employees.designationId, designations.id), eq(designations.organizationId, tenant.organization!.id)))
+      .leftJoin(departments, and(eq(employees.departmentId, departments.id), eq(departments.organizationId, tenant.organization!.id)))
       .where(
         and(
           eq(employees.organizationId, tenant.organization.id),
@@ -25,8 +35,14 @@ export async function GET() {
         )
       )
       .orderBy(asc(employees.displayName));
-
-    return Response.json({ success: true, employees: rows });
+      const payrollEmployees = [];
+      for (const employee of rows) {
+        const isOwner = await isOrganizationOwnerEmployee(tenant.organization!.id, employee.id, tx);
+        if (!isOwner || employee.profileStatus === "eligible") payrollEmployees.push(employee);
+      }
+      return payrollEmployees;
+    });
+    return Response.json({ success: true, employees: availableEmployees });
   } catch (error) {
     return errorResponse(error);
   }

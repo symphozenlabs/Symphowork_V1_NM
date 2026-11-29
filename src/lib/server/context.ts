@@ -106,17 +106,18 @@ export async function resolveContext(token: string | undefined): Promise<Context
       if (!organization) error(403, 'Organization workspace is not available.');
       if (!role) error(403, 'Organization role is not available.');
 
+      const compatibilityRoleKey = role.key === 'ORG_ADMIN' ? 'ORGANIZATION_OWNER' : role.key === 'FINANCE_MANAGER' ? 'FINANCE_ADMIN' : role.key;
       const resolved: Context = {
         ...base,
         organization,
         membership: { organizationId: membership.organizationId, status: membership.status },
         role,
-        permissions: role.key === 'ORGANIZATION_OWNER'
+        permissions: compatibilityRoleKey === 'ORGANIZATION_OWNER'
           ? [...ALL_PERMISSION_KEYS]
-          : assigned.length ? assigned.map(x => x.key) : [...(ROLE_PERMISSIONS[role.key] ?? [])],
-        navigationPermissions: role.key === 'ORGANIZATION_OWNER'
+          : assigned.length ? assigned.map(x => x.key) : [...(ROLE_PERMISSIONS[compatibilityRoleKey] ?? [])],
+        navigationPermissions: compatibilityRoleKey === 'ORGANIZATION_OWNER'
           ? [...ALL_PERMISSION_KEYS]
-          : [...(ROLE_PERMISSIONS[role.key] ?? [])],
+          : [...(ROLE_PERMISSIONS[compatibilityRoleKey] ?? [])],
         isDepartmentManager: Boolean(manager)
       };
 

@@ -186,11 +186,12 @@ export const resolveTenantContext = memoizeRequest(async (organizationId?: strin
     role = roleFound;
   }
 
+  const compatibilityRoleKey = role.key === "ORG_ADMIN" ? "ORGANIZATION_OWNER" : role.key === "FINANCE_MANAGER" ? "FINANCE_ADMIN" : role.key;
   const permissions = (
-    role.key === "ORGANIZATION_OWNER"
+    compatibilityRoleKey === "ORGANIZATION_OWNER"
       ? Array.from(ALL_PERMISSION_KEYS)
-      : role.key && ROLE_PERMISSIONS[role.key]
-        ? Array.from(ROLE_PERMISSIONS[role.key])
+      : compatibilityRoleKey && ROLE_PERMISSIONS[compatibilityRoleKey]
+        ? Array.from(ROLE_PERMISSIONS[compatibilityRoleKey])
         : []
   ) as string[];
 

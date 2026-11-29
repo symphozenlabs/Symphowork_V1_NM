@@ -24,8 +24,8 @@ vi.mock("@/modules/tenancy/authorization", () => ({
   }),
 }));
 
-vi.mock("@/db/client", () => ({
-  db: {
+vi.mock("@/db/client", () => {
+  const tx = {
     select: () => ({
       from: () => ({
         innerJoin: () => ({
@@ -37,8 +37,12 @@ vi.mock("@/db/client", () => ({
         }),
       }),
     }),
-  },
-}));
+  };
+  return {
+    db: tx,
+    withTenantTransaction: vi.fn((_organizationId: string, callback: (t: typeof tx) => Promise<unknown>) => callback(tx)),
+  };
+});
 
 import { GET } from "./route";
 import { GET as getTask, POST as postTask } from "./[taskId]/route";

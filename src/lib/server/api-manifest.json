@@ -703,7 +703,7 @@
       "GET"
     ],
     "source": "src/app/api/app/payroll/payslips/route.ts",
-    "review": "CONFIRMED static conditional write path: GET -> listEmployeePayslips -> getOrEnsureEmployeeForUser"
+    "review": "Staff query resolves linked employee from the authenticated user, filters paid state, and runs under employee-aware RLS context"
   },
   {
     "route": "/api/app/payroll/periods",
@@ -738,6 +738,18 @@
     ],
     "source": "src/app/api/app/payroll/runs/[runId]/pay/route.ts",
     "review": "Not a GET handler; mutation ownership required"
+  },
+  {
+    "route": "/api/app/payroll/runs/[runId]/employees/[employeeId]/pay",
+    "methods": ["POST"],
+    "source": "src/app/api/app/payroll/runs/[runId]/employees/[employeeId]/pay/route.ts",
+    "review": "Organization-admin-only employee payment; tenant and run-employee ownership validated server-side"
+  },
+  {
+    "route": "/api/app/payroll/runs/[runId]/employees/[employeeId]/payslip",
+    "methods": ["GET"],
+    "source": "src/app/api/app/payroll/runs/[runId]/employees/[employeeId]/payslip/route.ts",
+    "review": "Payroll management role and paid state required; employee and period scoped"
   },
   {
     "route": "/api/app/payroll/runs/[runId]",

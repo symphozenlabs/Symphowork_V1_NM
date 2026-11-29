@@ -4,11 +4,12 @@ import {
   listEmployeePayrollProfiles,
   upsertEmployeePayrollProfile,
 } from "@/modules/payroll/service";
+import { requirePayrollManagementRole } from "@/modules/payroll/access";
 
 export async function GET() {
   try {
     const tenant = await resolveTenantContext();
-    if (!tenant.organization) throw new AppError("FORBIDDEN", "Organization context is required.", 403);
+    requirePayrollManagementRole(tenant);
     const profiles = await listEmployeePayrollProfiles({
       organizationId: tenant.organization.id,
       userId: tenant.user.id,
@@ -22,7 +23,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const tenant = await resolveTenantContext();
-    if (!tenant.organization) throw new AppError("FORBIDDEN", "Organization context is required.", 403);
+    requirePayrollManagementRole(tenant);
     const body = (await request.json()) as {
       employeeId?: string;
       status?: "eligible" | "ineligible" | "on_hold";

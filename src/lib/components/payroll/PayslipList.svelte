@@ -21,7 +21,12 @@ type Payslip = {
   payslip: {
     payslipNumber: string;
     generatedAt: string;
+    employeeName: string | null;
+    phone: string | null;
+    officialEmail: string | null;
+    joiningDate: string | null;
   };
+  runEmployee: { paymentStatus: "paid"; paymentDate: string | null; paymentReference: string | null };
   run: {
     runNumber: string;
   };
@@ -33,6 +38,9 @@ type Payslip = {
   };
   snapshot: {
     payableDays: number;
+    workingDays: number;
+    presentDays: number;
+    arrears: number;
     lopDays: number;
     grossEarnings: number;
     totalDeductions: number;
@@ -72,18 +80,23 @@ $effect(()=>{return untrack(() => {
       )
       .finally(() => setLoading(false));
   });});
-const earnings = $derived(selectedPayslip?.lineItems.filter((l) => l.type === "earning") ?? []);
+const earnings = $derived(selectedPayslip?.lineItems.filter((l) => l.type === "earning" && l.code !== "ADJ_ARREARS") ?? []);
 const deductions = $derived(selectedPayslip?.lineItems.filter((l) => l.type === "deduction") ?? []);
-const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type === "employer_contribution") ?? []);
+const arrears = $derived(selectedPayslip?.lineItems.filter((l) => l.code === "ADJ_ARREARS") ?? []);
+const printPayslip = () => {
+  document.body.classList.add("printing-payslip");
+  window.addEventListener("afterprint", () => document.body.classList.remove("printing-payslip"), { once: true });
+  window.print();
+};
 </script>
 <div class="space-y-6">
       <Card>
         <CardHeader>
           <div class="flex items-center justify-between">
             <div>
-              <CardTitle>My Finalized Payslips</CardTitle>
+              <CardTitle>My Paid Payslips</CardTitle>
               <p class="mt-1 text-xs text-muted">
-                Official itemized salary slips and compensation vouchers.
+                Your monthly salary statements are available after payment is recorded.
               </p>
             </div>
             <SvgIcon name="FileText" class="size-5 text-primary" />
@@ -93,7 +106,7 @@ const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type =
           {#if loading}<p class="text-sm text-muted">Loading payslips…</p>{:else}{#if error}<p role="alert" class="text-sm text-danger">
               {error}
             </p>{:else}{#if items.length === 0}<p class="text-sm text-muted">
-              Finalized payslips will appear here once payroll runs are completed and finalized.
+              Paid payslips appear here after the payroll run is finalized and your payment is recorded.
             </p>{:else}<div class="space-y-3">
               {#each items as item}<div class="flex flex-col gap-3 rounded-xl border border-slate-200 bg-surface p-4 transition-all hover:border-slate-300 sm:flex-row sm:items-center sm:justify-between">
                   <div class="space-y-1">
@@ -102,11 +115,11 @@ const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type =
                         {item.payslip.payslipNumber}
                       </span>
                       <span class="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
-                        Finalized
+                        Paid · {item.runEmployee.paymentDate ?? ""}
                       </span>
                     </div>
                     <p class="text-xs text-muted">
-                      Period: {String(item.period.month).padStart(2, "0")}/{item.period.year} ({item.period.periodStart} to {item.period.periodEnd}) · Run: {item.run.runNumber}
+                      Period: {String(item.period.month).padStart(2, "0")}/{item.period.year}
                     </p>
                   </div>
 
@@ -124,14 +137,14 @@ const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type =
                       </p>
                     </div>
                     <div>
-                      <p class="text-xs text-muted">Net Pay</p>
+                      <p class="text-xs text-muted">Total Salary Paid</p>
                       <p class="text-base font-bold text-primary">
                         {formatMoney(item.snapshot.netSalary)}
                       </p>
                     </div>
                     <Button variant="secondary" size="sm" onclick={() => setSelectedPayslip(item)} class="gap-1.5">
                       <SvgIcon name="FileText" class="size-3.5" />
-                      <span>View Itemized Voucher</span>
+                      <span>View Payslip</span>
                     </Button>
                   </div>
                 </div>{/each}
@@ -151,7 +164,7 @@ const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type =
                 </span>
               </div>
               <div class="flex items-center gap-2">
-                <Button size="sm" onclick={() => window.print()} class="gap-1.5 font-semibold">
+                <Button size="sm" onclick={printPayslip} class="gap-1.5 font-semibold">
                   <SvgIcon name="Printer" class="size-4" />
                   <span>Print / Save PDF</span>
                 </Button>
@@ -162,7 +175,7 @@ const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type =
             </div>
 
             
-            <div class="p-8 text-slate-900 print:p-6" id="printable-payslip">
+            <div class="print-area p-8 text-slate-900 print:p-6" id="printable-payslip">
               
               <div class="border-b border-slate-300 pb-5">
                 <div class="flex items-start justify-between">
@@ -176,7 +189,7 @@ const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type =
                   </div>
                   <div class="text-right">
                     <span class="inline-block rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">
-                      CONFIRMED & FINALIZED
+                      PAID
                     </span>
                     <p class="mt-1 text-xs font-mono text-slate-500">
                       {selectedPayslip.payslip.payslipNumber}
@@ -186,54 +199,33 @@ const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type =
               </div>
 
               
-              <div class="mt-5 grid grid-cols-2 gap-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs sm:grid-cols-4">
+              <h3 class="mt-5 text-center text-lg font-bold text-slate-900">Payslip Month · {String(selectedPayslip.period.month).padStart(2, "0")}/{selectedPayslip.period.year}</h3>
+              <div class="mt-4 grid grid-cols-2 gap-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs sm:grid-cols-3">
                 <div>
                   <p class="text-slate-500 font-medium">Employee Name</p>
                   <p class="font-bold text-slate-900">
-                    {selectedPayslip.employee.displayName}
+                    {selectedPayslip.payslip.employeeName ?? selectedPayslip.employee.displayName}
                   </p>
                 </div>
                 <div>
-                  <p class="text-slate-500 font-medium">Employee ID</p>
-                  <p class="font-semibold text-slate-900">
-                    {selectedPayslip.employee.employeeId}
-                  </p>
+                  <p class="text-slate-500 font-medium">Phone Number</p>
+                  <p class="font-semibold text-slate-900">{selectedPayslip.payslip.phone ?? "—"}</p>
                 </div>
                 <div>
-                  <p class="text-slate-500 font-medium">Pay Period</p>
-                  <p class="font-semibold text-slate-900">
-                    {String(selectedPayslip.period.month).padStart(2, "0")}/{selectedPayslip.period.year}
-                  </p>
+                  <p class="text-slate-500 font-medium">Official Email Address</p>
+                  <p class="font-semibold text-slate-900">{selectedPayslip.payslip.officialEmail ?? "—"}</p>
                 </div>
                 <div>
-                  <p class="text-slate-500 font-medium">Status</p>
-                  <p class="font-semibold text-emerald-700">
-                    Finalized
-                  </p>
+                  <p class="text-slate-500 font-medium">Date of Joining</p>
+                  <p class="font-semibold text-slate-900">{selectedPayslip.payslip.joiningDate ?? "—"}</p>
                 </div>
                 <div>
-                  <p class="text-slate-500 font-medium">Payable Days</p>
-                  <p class="font-semibold text-emerald-700">
-                    {selectedPayslip.snapshot.payableDays}
-                  </p>
+                  <p class="text-slate-500 font-medium">Number of Working Days</p>
+                  <p class="font-semibold text-emerald-700">{selectedPayslip.snapshot.workingDays}</p>
                 </div>
                 <div>
-                  <p class="text-slate-500 font-medium">Loss of Pay (LOP)</p>
-                  <p class="font-semibold text-rose-700">
-                    {selectedPayslip.snapshot.lopDays} day(s)
-                  </p>
-                </div>
-                <div>
-                  <p class="text-slate-500 font-medium">Cycle Range</p>
-                  <p class="text-slate-700">
-                    {selectedPayslip.period.periodStart} → {selectedPayslip.period.periodEnd}
-                  </p>
-                </div>
-                <div>
-                  <p class="text-slate-500 font-medium">Payroll Run</p>
-                  <p class="font-mono text-slate-700">
-                    {selectedPayslip.run.runNumber}
-                  </p>
+                  <p class="text-slate-500 font-medium">Number of Days Present</p>
+                  <p class="font-semibold text-slate-900">{selectedPayslip.snapshot.presentDays}</p>
                 </div>
               </div>
 
@@ -319,25 +311,15 @@ const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type =
               </div>
 
               
-              {#if contributions.length > 0}<div class="mt-5 rounded-xl border border-slate-200 p-3 text-xs bg-slate-50/50">
-                  <p class="font-bold text-slate-700 mb-2">Employer Statutory Contributions</p>
-                  <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {#each contributions as c, idx}<div class="flex justify-between border-b border-slate-200 pb-1">
-                        <span class="text-slate-600">{c.name}:</span>
-                        <span class="font-mono font-medium">{formatMoney(c.amount)}</span>
-                      </div>{/each}
-                    <div class="flex justify-between font-bold text-slate-900 sm:col-span-3 pt-1">
-                      <span>Total Contributions:</span>
-                      <span class="font-mono">{formatMoney(selectedPayslip.snapshot.employerContributions)}</span>
-                    </div>
-                  </div>
-                </div>{/if}
+              <div class="mt-5 flex justify-between rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-semibold text-amber-950">
+                <span>Arrears</span><span>{formatMoney(selectedPayslip.snapshot.arrears)}</span>
+              </div>
 
               
               <div class="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border-2 border-emerald-500 bg-emerald-50 p-4.5">
                 <div>
                   <p class="text-xs font-bold uppercase tracking-wider text-emerald-900">
-                    Net Disbursable Salary
+                    Total Salary Paid
                   </p>
                   <p class="text-xs text-emerald-800">
                     Gross Earnings minus Deductions (LOP double deduction safeguarded)
@@ -359,3 +341,10 @@ const contributions = $derived(selectedPayslip?.lineItems.filter((l) => l.type =
           </div>
         </div>{/if}
     </div>
+<style>
+  @media print {
+    :global(body.printing-payslip > *) { visibility: hidden !important; }
+    :global(body.printing-payslip .print-area), :global(body.printing-payslip .print-area *) { visibility: visible !important; }
+    :global(body.printing-payslip .print-area) { position: fixed !important; inset: 0 !important; width: 100% !important; max-height: none !important; overflow: visible !important; background: white !important; padding: 1rem !important; }
+  }
+</style>

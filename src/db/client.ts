@@ -159,6 +159,25 @@ export async function withTenantTransaction<T>(organizationId: string, callback:
   });
 }
 
+/** Run a tenant-scoped transaction with an authenticated user context for employee-owned RLS checks. */
+export async function withTenantUserTransaction<T>(organizationId: string, userId: string, callback: (transaction: DbTransaction) => Promise<T>) {
+  const acquireStart = isDev ? performance.now() : 0;
+  return db.transaction(async (transaction) => {
+    const acquireMs = isDev ? performance.now() - acquireStart : 0;
+    const txStart = isDev ? performance.now() : 0;
+    try {
+      await transaction.execute(drizzleSql`select set_config('app.current_organization_id', ${organizationId}, true)`);
+      await transaction.execute(drizzleSql`select set_config('app.current_user_id', ${userId}, true)`);
+      return await callback(transaction);
+    } finally {
+      if (isDev && process.env.DEBUG_PERF === "true") {
+        const durationMs = performance.now() - txStart;
+        console.log(`[DB Perf] withTenantUserTransaction acquire_ms=${acquireMs.toFixed(1)} duration_ms=${durationMs.toFixed(1)}`);
+      }
+    }
+  });
+}
+
 export async function withPlatformTransaction<T>(callback: (transaction: DbTransaction) => Promise<T>) {
   const acquireStart = isDev ? performance.now() : 0;
   return db.transaction(async (transaction) => {

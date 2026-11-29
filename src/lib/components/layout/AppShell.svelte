@@ -5,6 +5,7 @@ import PendingContent from '$lib/components/loading/PendingContent.svelte';
  import { onMount } from 'svelte';
  import type { Snippet } from 'svelte';
  import { can, type Context } from '$lib/auth/policy';
+ import { isPayrollManagementRole } from '@/modules/payroll/access';
  import { APPROVAL_PERMISSIONS } from '$lib/domain/rbac/permissions';
  import { api,mutation } from '$lib/client/api';
  import { shouldPollChatUnread } from '$lib/components/chat/unread-event';
@@ -25,8 +26,8 @@ import PendingContent from '$lib/components/loading/PendingContent.svelte';
  ['Attendance','/app/attendance','Clock3'],['Leave','/app/leave','CalendarCheck2'],
  ...(owner||APPROVAL_PERMISSIONS.some(allowed)?[['Approvals','/app/approvals','ClipboardCheck']]:[]),
  ['Expenses','/app/expenses','ReceiptText'],
- ...(allowed('payroll.view')||allowed('payroll.manage')?[['Payroll','/app/payroll','Banknote']]:[]),
- ['Payslips','/app/payroll/payslips','FileText'],
+ ...(isPayrollManagementRole(context.role?.key)?[['Payroll','/app/payroll','Banknote']]:[]),
+ ...(!owner?[['Payslips','/app/payroll/payslips','FileText']]:[]),
  ...(allowed('ats.view')?[['Recruitment','/app/recruitment','BriefcaseBusiness']]:[]),
  ['Projects & tasks','/app/work','ListTodo'],['Internal chat','/app/chat','MessageCircle']] },
  { title:'Intelligence & Finance',items:[

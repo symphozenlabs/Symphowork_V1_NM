@@ -8,7 +8,7 @@ import { ALL_PERMISSION_KEYS, type Permission, ROLE_PERMISSIONS } from "@/module
 import { getCachedTenantContext } from "@/modules/tenancy/context";
 
 export const getRolePermissionSet = memoizeRequest(async (roleId: string, knownRoleKey?: string): Promise<Set<string>> => {
-  if (knownRoleKey === "ORGANIZATION_OWNER") {
+  if (knownRoleKey === "ORGANIZATION_OWNER" || knownRoleKey === "ORG_ADMIN") {
     return new Set(ALL_PERMISSION_KEYS);
   }
 
@@ -43,8 +43,9 @@ export const getRolePermissionSet = memoizeRequest(async (roleId: string, knownR
   }
 
   // Fall back to static ROLE_PERMISSIONS only if no database permissions are configured for this role
-  if (set.size === 0 && roleKey && ROLE_PERMISSIONS[roleKey]) {
-    for (const p of ROLE_PERMISSIONS[roleKey]) {
+  const compatibilityRoleKey = roleKey === "ORG_ADMIN" ? "ORGANIZATION_OWNER" : roleKey === "FINANCE_MANAGER" ? "FINANCE_ADMIN" : roleKey;
+  if (set.size === 0 && compatibilityRoleKey && ROLE_PERMISSIONS[compatibilityRoleKey]) {
+    for (const p of ROLE_PERMISSIONS[compatibilityRoleKey]) {
       set.add(p);
     }
   }
@@ -115,7 +116,7 @@ export async function can(input: CanInput) {
   if (!membership) return false;
 
   // Organization Owners have unrestricted tenant permissions by policy
-  if (role?.key === "ORGANIZATION_OWNER") {
+  if (role?.key === "ORGANIZATION_OWNER" || role?.key === "ORG_ADMIN") {
     return true;
   }
 
@@ -234,7 +235,7 @@ export async function canAny(input: CanAnyInput): Promise<boolean> {
   }
   if (!membership) return false;
 
-  if (role?.key === "ORGANIZATION_OWNER") {
+  if (role?.key === "ORGANIZATION_OWNER" || role?.key === "ORG_ADMIN") {
     return true;
   }
 
