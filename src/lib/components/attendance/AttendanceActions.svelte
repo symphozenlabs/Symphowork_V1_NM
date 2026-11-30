@@ -5,8 +5,10 @@ import Button from "$lib/components/ui/Button.svelte";
 
 import {untrack} from "svelte";
 import {page as routePage,navigating} from "$app/state";
+import {isSuspendedContext,type Context} from "$lib/auth/policy";
 import {goto,invalidateAll} from "$app/navigation";
 import {notify} from "$lib/client/toast";
+const isReadOnly=$derived(isSuspendedContext((routePage?.data as {context?:Context}|undefined)?.context));
 function formatElapsed(seconds: number): string {
   if (seconds < 0) return "00:00";
   const h = Math.floor(seconds / 3600);
@@ -274,10 +276,10 @@ $effect(()=>{hasActiveBreak;return untrack(() => {
   });});
 const isClockedIn=$derived(Boolean(current?.actualFirstIn));
 const isClockedOut=$derived(Boolean(current?.actualLastOut));
-const canClockIn=$derived(!busy && hasShift !== false && !isClockedIn);
-const canClockOut=$derived(!busy && isClockedIn && !isClockedOut && !hasActiveBreak);
-const canStartBreak=$derived(!busy && isClockedIn && !isClockedOut && !hasActiveBreak);
-const canEndBreak=$derived(!busy && isClockedIn && !isClockedOut && hasActiveBreak);
+const canClockIn=$derived(!isReadOnly && !busy && hasShift !== false && !isClockedIn);
+const canClockOut=$derived(!isReadOnly && !busy && isClockedIn && !isClockedOut && !hasActiveBreak);
+const canStartBreak=$derived(!isReadOnly && !busy && isClockedIn && !isClockedOut && !hasActiveBreak);
+const canEndBreak=$derived(!isReadOnly && !busy && isClockedIn && !isClockedOut && hasActiveBreak);
 </script>
 <div class="space-y-5">
       
@@ -291,7 +293,7 @@ const canEndBreak=$derived(!busy && isClockedIn && !isClockedOut && hasActiveBre
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="sm" onclick={handleProcessAbsences} disabled={processingAbsences || busy} class="h-9 gap-1.5 text-xs font-semibold border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-900">
+            <Button variant="secondary" size="sm" onclick={handleProcessAbsences} disabled={isReadOnly || processingAbsences || busy} class="h-9 gap-1.5 text-xs font-semibold border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-900">
               <SvgIcon name="ShieldCheck" class="size-3.5 text-indigo-600" />
               <span>{#if processingAbsences}{"Processing…"}{:else}{"Process Shift Absences"}{/if}</span>
             </Button>

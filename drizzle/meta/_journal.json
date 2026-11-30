@@ -148,6 +148,13 @@
       "when": 1795824000000,
       "tag": "0020_payroll_employee_payments_and_self_access",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796083200000,
+      "tag": "0021_employee_suspensions",
+      "breakpoints": true
     }
   ]
 }

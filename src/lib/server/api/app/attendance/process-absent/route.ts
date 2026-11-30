@@ -1,11 +1,12 @@
 import { errorResponse, AppError } from "@/lib/errors";
-import { resolveTenantContext } from "@/modules/tenancy/context";
+import { assertActiveMembership, resolveTenantContext } from "@/modules/tenancy/context";
 import { processDailyAttendanceAbsences } from "@/modules/attendance/service";
 
 export async function POST(request: Request) {
   try {
     const tenant = await resolveTenantContext();
     if (!tenant.organization) throw new AppError("FORBIDDEN", "Organization context is required.", 403);
+    assertActiveMembership(tenant);
 
     let date: string | undefined;
     try {

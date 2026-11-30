@@ -7,8 +7,10 @@ import {matchExpenseItems} from '$lib/client/expense-items';
 import {validateDocumentFile} from '$lib/client/document-file';
 import {untrack} from "svelte";
 import {page} from "$app/state";
+import {isSuspendedContext,type Context} from "$lib/auth/policy";
 import {goto,invalidateAll} from "$app/navigation";
 import {notify} from "$lib/client/toast";
+const isReadOnly=$derived(isSuspendedContext((page?.data as {context?:Context}|undefined)?.context));
 type Category = { id: string; name: string };
 type Claim = { id: string; claimNumber: string; title: string; totalAmount: number; status: string };
 type Item = { categoryId: string; expenseDate: string; description: string; amount: string; receipt: File | null };
@@ -160,14 +162,20 @@ const submit = async (event: SubmitEvent) => {
                 </Button>{/if}
             </div>{/each}
         </div>
-        <div class="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" onclick={() => setItems([...items, emptyItem()])}>
-            Add item
-          </Button>
-          <Button type="submit" disabled={busy || Boolean(createdClaimId)}>
-            {#if busy}{"Submitting…"}{:else}{"Submit claim"}{/if}
-          </Button>
-        </div>
+        {#if isReadOnly}
+          <p class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            Account suspended (read-only access). Submitting new expense claims is disabled.
+          </p>
+        {:else}
+          <div class="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" onclick={() => setItems([...items, emptyItem()])}>
+              Add item
+            </Button>
+            <Button type="submit" disabled={busy || Boolean(createdClaimId)}>
+              {#if busy}{"Submitting…"}{:else}{"Submit claim"}{/if}
+            </Button>
+          </div>
+        {/if}
         {#if createdClaimId}<p role="status" class="rounded-lg border p-3 text-sm">A draft was created. <a class="font-semibold text-primary underline" href={`/app/expenses/${createdClaimId}`}>Open draft to finish receipts and submit</a>. Your entered data remains here; submitting again is disabled to avoid creating another claim.</p>{/if}
         {#if error}<p role="alert" class="text-sm text-danger">{error}</p>{/if}
         {#if message}<p aria-live="polite" class="text-sm text-success">{message}</p>{/if}

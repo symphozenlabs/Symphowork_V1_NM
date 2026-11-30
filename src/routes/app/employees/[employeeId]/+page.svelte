@@ -1,9 +1,11 @@
 <script lang="ts">
-let{data}=$props();const employee=$derived(data.employee);const canInvite=$derived(data.canInvite);const canOnboard=$derived(data.canOnboard);const canReadAttendance=$derived(data.canReadAttendance);const canUpdate=$derived(data.canUpdate);const isOwnerViewer=$derived(data.isOwnerViewer);const history=$derived(data.history);const tenant=$derived(data.tenant);const user=$derived(data.user);const isOwnerRecord=$derived(data.isOwnerRecord);  const statusMap: Record<string, { bg: string; text: string; dot: string; border: string }> = {
+let{data}=$props();const employee=$derived(data.employee);const canInvite=$derived(data.canInvite);const canOnboard=$derived(data.canOnboard);const canReadAttendance=$derived(data.canReadAttendance);const canUpdate=$derived(data.canUpdate);const isOwnerViewer=$derived(data.isOwnerViewer);const history=$derived(data.history);const tenant=$derived(data.tenant);const user=$derived(data.user);const isOwnerRecord=$derived(data.isOwnerRecord);const activeSuspension=$derived(data.activeSuspension??null);const canManageAccess=$derived(Boolean(data.canManageAccess));const organizationTimezone=$derived(data.organizationTimezone??"UTC");  const statusMap: Record<string, { bg: string; text: string; dot: string; border: string }> = {
     active: { bg: "bg-emerald-50", text: "text-emerald-700", dot: "bg-emerald-500", border: "border-emerald-200" },
     onboarding: { bg: "bg-amber-50", text: "text-amber-700", dot: "bg-amber-500", border: "border-amber-200" },
     suspended: { bg: "bg-rose-50", text: "text-rose-700", dot: "bg-rose-500", border: "border-rose-200" },
     terminated: { bg: "bg-slate-100", text: "text-slate-600", dot: "bg-slate-400", border: "border-slate-200" },
+    resigned: { bg: "bg-slate-100", text: "text-slate-600", dot: "bg-slate-400", border: "border-slate-200" },
+    exited: { bg: "bg-slate-100", text: "text-slate-600", dot: "bg-slate-400", border: "border-slate-200" },
     invited: { bg: "bg-blue-50", text: "text-blue-700", dot: "bg-blue-500", border: "border-blue-200" },
     probation: { bg: "bg-purple-50", text: "text-purple-700", dot: "bg-purple-500", border: "border-purple-200" },
     confirmed: { bg: "bg-teal-50", text: "text-teal-700", dot: "bg-teal-500", border: "border-teal-200" },
@@ -15,39 +17,48 @@ const currentTheme=$derived(statusMap[employee.status]||statusMap.active);
 import SvgIcon from "$lib/components/ui/Icon.svelte";
 import EditEmployeeDialog from "$lib/components/employees/EditEmployeeDialog.svelte";
 import LinkButton from "$lib/components/ui/LinkButton.svelte";
+import Button from "$lib/components/ui/Button.svelte";
+import Modal from "$lib/components/ui/Modal.svelte";
 import EmployeeInvitationActions from "$lib/components/employees/EmployeeInvitationActions.svelte";
 import OnboardingChecklist from "$lib/components/employees/OnboardingChecklist.svelte";
+import ManageEmployeeAccessModal from "$lib/components/employees/ManageEmployeeAccessModal.svelte";
 import { invalidateAll } from "$app/navigation";
+import { notify } from "$lib/client/toast";
 
-const offboarded = $derived(history.some(event => event.eventType === "employee_offboarded"));
-const canOffboard = $derived(tenant.role?.key === "ORGANIZATION_OWNER" &&
-  user.platformRole === "NONE" && !isOwnerRecord && employee.userId !== user.id && !offboarded);
-let confirmOffboard = $state(false);
-let offboarding = $state(false);
-let offboardMessage = $state("");
-let offboardDone = $state(false);
+const offboarded = $derived(employee.status === "exited" || history.some(event => event.eventType === "employee_offboarded"));
+let accessModalOpen = $state(false);
+let reactivateOpen = $state(false);
+let reactivating = $state(false);
+let reactivateReason = $state("");
+let reactivateError = $state("");
 
-async function submitOffboarding() {
-  if (!confirmOffboard || offboarding || offboardDone) return;
-  offboarding = true;
-  offboardMessage = "";
+async function confirmManualReactivate(e: SubmitEvent) {
+  e.preventDefault();
+  if (reactivating || !activeSuspension) return;
+  reactivating = true;
+  reactivateError = "";
   try {
-    const response = await fetch(`/api/app/employees/${encodeURIComponent(employee.id)}/offboard`, { method: "POST" });
+    const response = await fetch(
+      `/api/app/employees/${encodeURIComponent(employee.id)}/reactivate`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason: reactivateReason.trim() || undefined }),
+      }
+    );
     const result = await response.json();
     if (!response.ok || !result.success) {
-      offboardMessage = result.error?.message ?? "Unable to offboard this employee.";
+      reactivateError = result.error?.message ?? "Unable to reactivate this employee.";
       return;
     }
-    confirmOffboard = false;
-    offboardDone = true;
-    offboardMessage = "Employee offboarded. Tenant access has been revoked.";
+    reactivateOpen = false;
+    reactivateReason = "";
+    notify("Employee access reactivated.", "success");
     await invalidateAll();
   } catch {
-    offboardMessage = offboardDone
-      ? "Employee offboarded. Refresh to see the updated record."
-      : "Could not confirm offboarding. Refresh the record before retrying.";
+    reactivateError = "Could not reactivate employee. Please refresh and verify before retrying.";
   } finally {
-    offboarding = false;
+    reactivating = false;
   }
 }
 
@@ -62,9 +73,34 @@ async function submitOffboarding() {
 
         
         <div class="flex items-center gap-2 flex-wrap shrink-0">
-          {#if canUpdate && !offboarded && !offboardDone}<EditEmployeeDialog employee={employee} currentUserRole={tenant.role?.key} currentUserId={user.id} isOwnerViewer={isOwnerViewer} />{/if}
-          {#if canOffboard && !offboardDone}
-            <button type="button" class="rounded-md border border-rose-300 px-3 py-2 text-sm text-rose-800" onclick={() => confirmOffboard = true}>Offboard employee</button>
+          {#if canUpdate && !offboarded}<EditEmployeeDialog employee={employee} currentUserRole={tenant.role?.key} currentUserId={user.id} isOwnerViewer={isOwnerViewer} />{/if}
+          {#if canManageAccess && activeSuspension && !offboarded}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              class="h-9 gap-1.5 border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+              onclick={() => {
+                reactivateReason = "";
+                reactivateError = "";
+                reactivateOpen = true;
+              }}
+            >
+              <SvgIcon name="RefreshCw" class="h-3.5 w-3.5" />
+              <span>Reactivate</span>
+            </Button>
+          {/if}
+          {#if canManageAccess && !offboarded}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              class="h-9 gap-1.5 border-rose-300 bg-white text-rose-800 hover:bg-rose-50"
+              onclick={() => (accessModalOpen = true)}
+            >
+              <SvgIcon name="KeyRound" class="h-3.5 w-3.5" />
+              <span>Manage Employee Access</span>
+            </Button>
           {/if}
 
           {#if canReadAttendance}<LinkButton variant="outline" size="sm" class="h-9 gap-1.5 font-semibold text-xs border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs" href={`/app/attendance?employeeId=${employee.id}`}>
@@ -75,20 +111,104 @@ async function submitOffboarding() {
           {#if isOwnerRecord && !isOwnerViewer}<span class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200/90 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 shadow-2xs">
               <SvgIcon name="ShieldCheck" class="h-3.5 w-3.5 text-emerald-600" />
               Protected Organization Owner
-            </span>{:else}{#if canInvite && !offboarded && !offboardDone && employee.status !== "active"}<EmployeeInvitationActions employeeId={employee.id} email={employee.personalEmail ?? employee.workEmail} status={employee.status} />{/if}{/if}
+            </span>{:else}{#if canInvite && !offboarded && employee.status !== "active"}<EmployeeInvitationActions employeeId={employee.id} email={employee.personalEmail ?? employee.workEmail} status={employee.status} />{/if}{/if}
         </div>
       </div>
-      {#if confirmOffboard}
-        <section aria-labelledby="offboard-title" class="space-y-3 rounded-lg border border-rose-300 bg-rose-50 p-4">
-          <h2 id="offboard-title" class="font-semibold">Offboard {employee.displayName}?</h2>
-          <p>This revokes organization access, active sessions, and pending invitations for this employee. The employee record and audit history are retained.</p>
-          <div class="flex gap-3">
-            <button type="button" disabled={offboarding} onclick={() => confirmOffboard = false}>Cancel</button>
-            <button type="button" disabled={offboarding} class="rounded-md bg-rose-700 px-3 py-2 text-white" onclick={submitOffboarding}>Confirm offboarding</button>
+
+      {#if activeSuspension && !offboarded}
+        <section
+          aria-label="Active employee suspension"
+          class="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div class="space-y-1">
+            <div class="flex items-center gap-2 font-bold text-amber-900">
+              <SvgIcon name="Pause" class="size-4 text-amber-700" />
+              <span>Account Suspended (Read-Only Access)</span>
+            </div>
+            <p>
+              <strong>Reason:</strong> {activeSuspension.reason}
+            </p>
+            <p class="text-amber-800">
+              <strong>Suspended since:</strong> {new Date(activeSuspension.suspendedAt).toLocaleString()} ·
+              <strong>Scheduled reactivation:</strong> {activeSuspension.scheduledReactivationDate} ({organizationTimezone})
+            </p>
           </div>
+          {#if canManageAccess}
+            <Button
+              type="button"
+              size="sm"
+              class="shrink-0"
+              onclick={() => {
+                reactivateReason = "";
+                reactivateError = "";
+                reactivateOpen = true;
+              }}
+            >
+              Reactivate Employee
+            </Button>
+          {/if}
         </section>
       {/if}
-      {#if offboardMessage}<p role="status">{offboardMessage}</p>{/if}
+
+      {#if canManageAccess && !offboarded}
+        <ManageEmployeeAccessModal
+          bind:open={accessModalOpen}
+          employee={employee}
+          organizationTimezone={organizationTimezone}
+          activeSuspension={activeSuspension}
+        />
+      {/if}
+
+      <Modal
+        bind:open={reactivateOpen}
+        title="Reactivate Employee Access"
+        subtitle={`${employee.displayName} • ID: ${employee.employeeId}`}
+        size="md"
+        preventClose={reactivating}
+        closeOnBackdrop={!reactivating}
+      >
+        <form onsubmit={confirmManualReactivate} class="space-y-4">
+          {#if reactivateError}
+            <p role="alert" class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+              {reactivateError}
+            </p>
+          {/if}
+          <p class="text-sm text-muted">
+            Confirming will immediately lift the temporary suspension and restore full organization access for <strong>{employee.displayName}</strong>.
+          </p>
+          {#if activeSuspension}
+            <dl class="space-y-1.5 rounded-xl border border-border bg-slate-50 p-3 text-xs">
+              <div class="flex justify-between gap-4">
+                <dt class="text-muted">Original Scheduled Reactivation</dt>
+                <dd class="font-mono font-semibold text-foreground">{activeSuspension.scheduledReactivationDate} ({organizationTimezone})</dd>
+              </div>
+              <div>
+                <dt class="text-muted">Suspension Reason</dt>
+                <dd class="mt-0.5 text-foreground">{activeSuspension.reason}</dd>
+              </div>
+            </dl>
+          {/if}
+          <label class="block text-xs font-semibold text-foreground">
+            Reactivation Reason (optional)
+            <textarea
+              rows={3}
+              maxlength={1000}
+              disabled={reactivating}
+              bind:value={reactivateReason}
+              placeholder="Optional note recorded in employee lifecycle audit history..."
+              class="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+            ></textarea>
+          </label>
+          <div class="flex justify-end gap-3 pt-2">
+            <Button type="button" variant="secondary" disabled={reactivating} onclick={() => (reactivateOpen = false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={reactivating}>
+              {reactivating ? "Reactivating…" : "Confirm Reactivation"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       
       <div class="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-xs">

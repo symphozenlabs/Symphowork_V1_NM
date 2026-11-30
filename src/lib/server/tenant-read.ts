@@ -6,7 +6,12 @@ import { database } from './database';
 type Tx = Parameters<Parameters<ReturnType<typeof database>['transaction']>[0]>[0];
 
 export async function tenantRead<T>(context: Context, read: (tx: Tx) => Promise<T>): Promise<T> {
-  if (!context.organization || !context.membership || context.membership.status !== 'active' || context.membership.organizationId !== context.organization.id) {
+  if (
+    !context.organization ||
+    !context.membership ||
+    !['active', 'suspended'].includes(context.membership.status) ||
+    context.membership.organizationId !== context.organization.id
+  ) {
     error(403, 'Organization access is required.');
   }
   return database().transaction(async (tx) => {

@@ -4,7 +4,7 @@ export const PERMISSIONS = {
   employeeRead: "employee.read", employeeCreate: "employee.create", employeeUpdate: "employee.update", employeeDelete: "employee.delete", attendanceRead: "attendance.read", attendanceManage: "attendance.manage",
   leaveRead: "leave.read", leaveApply: "leave.apply", leaveApprove: "leave.approve",
   jobRead: "job.read", jobCreate: "job.create", jobUpdate: "job.update", candidateRead: "candidate.read", candidateCreate: "candidate.create", candidateUpdate: "candidate.update", projectView: "project.view", projectCreate: "project.create", projectEdit: "project.edit", projectArchive: "project.archive", projectManageMembers: "project.manage.members", taskRead: "task.read", taskCreate: "task.create", taskAssign: "task.assign", taskUpdate: "task.update", taskDelete: "task.delete", taskChangeStatus: "task.change.status", taskChangePriority: "task.change.priority", taskComment: "task.comment", taskAttach: "task.attach", taskManageDependencies: "task.manage.dependencies", chatRead: "chat.read", chatSend: "chat.send", chatCreate: "chat.create", chatEditMessage: "chat.edit.message", chatDeleteMessage: "chat.delete.message", chatAttach: "chat.attach", chatManageGroup: "chat.manage.group",
-  organizationSettingsRead: "organization.settings.read", organizationSettingsUpdate: "organization.settings.update", departmentRead: "department.read", departmentCreate: "department.create", departmentUpdate: "department.update", departmentManage: "department.manage", designationRead: "designation.read", designationCreate: "designation.create", designationUpdate: "designation.update", designationManage: "designation.manage", locationRead: "location.read", locationCreate: "location.create", locationUpdate: "location.update", locationManage: "location.manage", teamRead: "team.read", teamCreate: "team.create", teamUpdate: "team.update", teamManage: "team.manage", employeeManage: "employee.manage", employeeInvite: "employee.invite", employeeOnboard: "employee.onboard", employeeActivate: "employee.activate", employeeDeactivate: "employee.deactivate", employeeSelfRead: "employee.self.read", employeeSelfUpdate: "employee.self.update", documentRead: "document.read", documentUpload: "document.upload",
+  organizationSettingsRead: "organization.settings.read", organizationSettingsUpdate: "organization.settings.update", departmentRead: "department.read", departmentCreate: "department.create", departmentUpdate: "department.update", departmentManage: "department.manage", designationRead: "designation.read", designationCreate: "designation.create", designationUpdate: "designation.update", designationManage: "designation.manage", locationRead: "location.read", locationCreate: "location.create", locationUpdate: "location.update", locationManage: "location.manage", teamRead: "team.read", teamCreate: "team.create", teamUpdate: "team.update", teamManage: "team.manage", employeeManage: "employee.manage", employeeInvite: "employee.invite", employeeOnboard: "employee.onboard", employeeActivate: "employee.activate", employeeDeactivate: "employee.deactivate", employeeOffboard: "employee.offboard", employeeSuspend: "employee.suspend", employeeReactivate: "employee.reactivate", employeeAuditView: "employee.audit.view", employeeSelfRead: "employee.self.read", employeeSelfUpdate: "employee.self.update", documentRead: "document.read", documentUpload: "document.upload",
   attendanceClockIn: "attendance.clockin", attendanceClockOut: "attendance.clockout", attendanceBreak: "attendance.break", attendanceRegularizationCreate: "attendance.regularization.create", attendanceRegularizationRead: "attendance.regularization.read", attendanceRegularizationApprove: "attendance.regularization.approve", leaveCancel: "leave.cancel", leaveManage: "leave.manage", leaveBalanceRead: "leave.balance.read", leaveBalanceAdjust: "leave.balance.adjust", leavePolicyManage: "leave.policy.manage", leaveTypeManage: "leave.type.manage", workflowRead: "workflow.read", workflowCreate: "workflow.create", workflowUpdate: "workflow.update", workflowActivate: "workflow.activate", workflowApprove: "workflow.approve", workflowManage: "workflow.manage",
   expenseRead: "expense.read", expenseCreate: "expense.create", expenseUpdate: "expense.update", expenseSubmit: "expense.submit", expenseCancel: "expense.cancel", expenseApprove: "expense.approve", expenseManage: "expense.manage", expensePolicyManage: "expense.policy.manage", expenseCategoryManage: "expense.category.manage", expenseReimbursementManage: "expense.reimbursement.manage", documentUpdate: "document.update", documentVerify: "document.verify", documentReject: "document.reject", documentManage: "document.manage", documentDownload: "document.download", notificationRead: "notification.read", notificationManage: "notification.manage", notificationPreferenceUpdate: "notification.preference.update", reportView: "report.view", reportEmployee: "report.employee", reportAttendance: "report.attendance", reportLeave: "report.leave", reportExpense: "report.expense", reportPayroll: "report.payroll", reportRecruitment: "report.recruitment", reportProject: "report.project", reportTask: "report.task", reportExport: "report.export", billingView: "billing.view", billingManage: "billing.manage",
   payrollView: "payroll.view", payrollManage: "payroll.manage", payrollConfigure: "payroll.configure", payrollCalculate: "payroll.calculate", payrollReview: "payroll.review", payrollApprove: "payroll.approve", payrollFinalize: "payroll.finalize", payrollViewAll: "payroll.viewall", payrollViewSelf: "payroll.viewself", payslipView: "payslip.view", payslipDownload: "payslip.download",
@@ -25,6 +25,61 @@ export const APPROVAL_PERMISSIONS: readonly Permission[] = [
   PERMISSIONS.atsRequisitionApprove,
 ] as const;
 
+export const READ_ONLY_PERMISSIONS: readonly Permission[] = [
+  PERMISSIONS.organizationRead,
+  PERMISSIONS.membershipRead,
+  PERMISSIONS.roleRead,
+  PERMISSIONS.employeeRead,
+  PERMISSIONS.employeeSelfRead,
+  PERMISSIONS.attendanceRead,
+  PERMISSIONS.attendanceRegularizationRead,
+  PERMISSIONS.leaveRead,
+  PERMISSIONS.leaveBalanceRead,
+  PERMISSIONS.jobRead,
+  PERMISSIONS.candidateRead,
+  PERMISSIONS.projectView,
+  PERMISSIONS.taskRead,
+  PERMISSIONS.chatRead,
+  PERMISSIONS.organizationSettingsRead,
+  PERMISSIONS.departmentRead,
+  PERMISSIONS.designationRead,
+  PERMISSIONS.locationRead,
+  PERMISSIONS.teamRead,
+  PERMISSIONS.documentRead,
+  PERMISSIONS.documentDownload,
+  PERMISSIONS.workflowRead,
+  PERMISSIONS.expenseRead,
+  PERMISSIONS.notificationRead,
+  PERMISSIONS.reportView,
+  PERMISSIONS.reportEmployee,
+  PERMISSIONS.reportAttendance,
+  PERMISSIONS.reportLeave,
+  PERMISSIONS.reportExpense,
+  PERMISSIONS.reportPayroll,
+  PERMISSIONS.reportRecruitment,
+  PERMISSIONS.reportProject,
+  PERMISSIONS.reportTask,
+  PERMISSIONS.billingView,
+  PERMISSIONS.payrollView,
+  PERMISSIONS.payrollViewAll,
+  PERMISSIONS.payrollViewSelf,
+  PERMISSIONS.payslipView,
+  PERMISSIONS.payslipDownload,
+  PERMISSIONS.atsView,
+  PERMISSIONS.atsRequisitionView,
+  PERMISSIONS.atsJobView,
+  PERMISSIONS.atsCandidateView,
+  PERMISSIONS.atsApplicationView,
+  PERMISSIONS.atsInterviewView,
+  PERMISSIONS.atsAnalyticsView,
+] as const;
+
+const READ_ONLY_PERMISSION_SET = new Set<string>(READ_ONLY_PERMISSIONS);
+
+export function isReadOnlyPermission(permission: string): boolean {
+  return READ_ONLY_PERMISSION_SET.has(permission) || /\.(read|view|viewall|viewself|download)$/i.test(permission);
+}
+
 export function hasAnyApprovalPermission(permissions: Set<string> | readonly string[]): boolean {
   const permSet = permissions instanceof Set ? permissions : new Set(permissions);
   return APPROVAL_PERMISSIONS.some((p) => permSet.has(p));
@@ -32,7 +87,7 @@ export function hasAnyApprovalPermission(permissions: Set<string> | readonly str
 
 export const ROLE_PERMISSIONS: Record<string, readonly Permission[]> = {
   ORGANIZATION_OWNER: ALL_PERMISSION_KEYS,
-  HR_ADMIN: [PERMISSIONS.organizationRead, PERMISSIONS.organizationSettingsRead, PERMISSIONS.organizationSettingsUpdate, PERMISSIONS.membershipRead, PERMISSIONS.membershipInvite, PERMISSIONS.membershipUpdate, PERMISSIONS.roleRead, PERMISSIONS.departmentRead, PERMISSIONS.departmentCreate, PERMISSIONS.departmentUpdate, PERMISSIONS.departmentManage, PERMISSIONS.designationRead, PERMISSIONS.designationCreate, PERMISSIONS.designationUpdate, PERMISSIONS.designationManage, PERMISSIONS.locationRead, PERMISSIONS.locationCreate, PERMISSIONS.locationUpdate, PERMISSIONS.locationManage, PERMISSIONS.teamRead, PERMISSIONS.teamCreate, PERMISSIONS.teamUpdate, PERMISSIONS.teamManage, PERMISSIONS.employeeRead, PERMISSIONS.employeeCreate, PERMISSIONS.employeeUpdate, PERMISSIONS.employeeInvite, PERMISSIONS.employeeOnboard, PERMISSIONS.attendanceRead, PERMISSIONS.attendanceClockIn, PERMISSIONS.attendanceClockOut, PERMISSIONS.attendanceBreak, PERMISSIONS.attendanceManage, PERMISSIONS.attendanceRegularizationCreate, PERMISSIONS.attendanceRegularizationRead, PERMISSIONS.attendanceRegularizationApprove, PERMISSIONS.leaveRead, PERMISSIONS.leaveApprove, PERMISSIONS.leaveManage, PERMISSIONS.leaveBalanceRead, PERMISSIONS.leaveBalanceAdjust, PERMISSIONS.leavePolicyManage, PERMISSIONS.leaveTypeManage, PERMISSIONS.workflowRead, PERMISSIONS.workflowManage, PERMISSIONS.expenseRead, PERMISSIONS.expenseManage, PERMISSIONS.expensePolicyManage, PERMISSIONS.expenseCategoryManage, PERMISSIONS.documentRead, PERMISSIONS.documentUpload, PERMISSIONS.documentVerify, PERMISSIONS.documentReject, PERMISSIONS.documentManage, PERMISSIONS.notificationRead, PERMISSIONS.notificationManage, PERMISSIONS.payrollView, PERMISSIONS.payrollManage, PERMISSIONS.payrollConfigure, PERMISSIONS.payrollCalculate, PERMISSIONS.payrollReview, PERMISSIONS.payrollApprove, PERMISSIONS.payrollFinalize, PERMISSIONS.payrollViewAll, PERMISSIONS.payslipView, PERMISSIONS.payslipDownload, PERMISSIONS.chatRead, PERMISSIONS.chatSend, PERMISSIONS.chatCreate],
+  HR_ADMIN: [PERMISSIONS.organizationRead, PERMISSIONS.organizationSettingsRead, PERMISSIONS.organizationSettingsUpdate, PERMISSIONS.membershipRead, PERMISSIONS.membershipInvite, PERMISSIONS.membershipUpdate, PERMISSIONS.roleRead, PERMISSIONS.departmentRead, PERMISSIONS.departmentCreate, PERMISSIONS.departmentUpdate, PERMISSIONS.departmentManage, PERMISSIONS.designationRead, PERMISSIONS.designationCreate, PERMISSIONS.designationUpdate, PERMISSIONS.designationManage, PERMISSIONS.locationRead, PERMISSIONS.locationCreate, PERMISSIONS.locationUpdate, PERMISSIONS.locationManage, PERMISSIONS.teamRead, PERMISSIONS.teamCreate, PERMISSIONS.teamUpdate, PERMISSIONS.teamManage, PERMISSIONS.employeeRead, PERMISSIONS.employeeCreate, PERMISSIONS.employeeUpdate, PERMISSIONS.employeeInvite, PERMISSIONS.employeeOnboard, PERMISSIONS.employeeOffboard, PERMISSIONS.employeeSuspend, PERMISSIONS.employeeReactivate, PERMISSIONS.attendanceRead, PERMISSIONS.attendanceClockIn, PERMISSIONS.attendanceClockOut, PERMISSIONS.attendanceBreak, PERMISSIONS.attendanceManage, PERMISSIONS.attendanceRegularizationCreate, PERMISSIONS.attendanceRegularizationRead, PERMISSIONS.attendanceRegularizationApprove, PERMISSIONS.leaveRead, PERMISSIONS.leaveApprove, PERMISSIONS.leaveManage, PERMISSIONS.leaveBalanceRead, PERMISSIONS.leaveBalanceAdjust, PERMISSIONS.leavePolicyManage, PERMISSIONS.leaveTypeManage, PERMISSIONS.workflowRead, PERMISSIONS.workflowManage, PERMISSIONS.expenseRead, PERMISSIONS.expenseManage, PERMISSIONS.expensePolicyManage, PERMISSIONS.expenseCategoryManage, PERMISSIONS.documentRead, PERMISSIONS.documentUpload, PERMISSIONS.documentVerify, PERMISSIONS.documentReject, PERMISSIONS.documentManage, PERMISSIONS.notificationRead, PERMISSIONS.notificationManage, PERMISSIONS.payrollView, PERMISSIONS.payrollManage, PERMISSIONS.payrollConfigure, PERMISSIONS.payrollCalculate, PERMISSIONS.payrollReview, PERMISSIONS.payrollApprove, PERMISSIONS.payrollFinalize, PERMISSIONS.payrollViewAll, PERMISSIONS.payslipView, PERMISSIONS.payslipDownload, PERMISSIONS.chatRead, PERMISSIONS.chatSend, PERMISSIONS.chatCreate],
   HR_EXECUTIVE: [PERMISSIONS.organizationRead, PERMISSIONS.departmentRead, PERMISSIONS.employeeRead, PERMISSIONS.employeeCreate, PERMISSIONS.employeeUpdate, PERMISSIONS.employeeInvite, PERMISSIONS.attendanceRead, PERMISSIONS.attendanceClockIn, PERMISSIONS.attendanceClockOut, PERMISSIONS.attendanceBreak, PERMISSIONS.attendanceRegularizationCreate, PERMISSIONS.attendanceRegularizationRead, PERMISSIONS.leaveRead, PERMISSIONS.leaveApply, PERMISSIONS.documentRead, PERMISSIONS.documentUpload, PERMISSIONS.chatRead, PERMISSIONS.chatSend, PERMISSIONS.chatCreate],
   PROJECT_MANAGER: [PERMISSIONS.organizationRead, PERMISSIONS.employeeRead, PERMISSIONS.attendanceRead, PERMISSIONS.attendanceClockIn, PERMISSIONS.attendanceClockOut, PERMISSIONS.attendanceBreak, PERMISSIONS.attendanceRegularizationCreate, PERMISSIONS.attendanceRegularizationRead, PERMISSIONS.projectView, PERMISSIONS.projectCreate, PERMISSIONS.projectEdit, PERMISSIONS.projectArchive, PERMISSIONS.projectManageMembers, PERMISSIONS.taskRead, PERMISSIONS.taskCreate, PERMISSIONS.taskAssign, PERMISSIONS.taskUpdate, PERMISSIONS.taskDelete, PERMISSIONS.taskChangeStatus, PERMISSIONS.taskChangePriority, PERMISSIONS.taskComment, PERMISSIONS.taskAttach, PERMISSIONS.taskManageDependencies, PERMISSIONS.chatRead, PERMISSIONS.chatSend, PERMISSIONS.chatCreate],
   RECRUITER: [PERMISSIONS.organizationRead, PERMISSIONS.attendanceRead, PERMISSIONS.attendanceClockIn, PERMISSIONS.attendanceClockOut, PERMISSIONS.attendanceBreak, PERMISSIONS.attendanceRegularizationCreate, PERMISSIONS.attendanceRegularizationRead, PERMISSIONS.atsView, PERMISSIONS.atsManage, PERMISSIONS.atsRequisitionCreate, PERMISSIONS.atsRequisitionView, PERMISSIONS.atsRequisitionEdit, PERMISSIONS.atsJobCreate, PERMISSIONS.atsJobEdit, PERMISSIONS.atsJobPublish, PERMISSIONS.atsJobUnpublish, PERMISSIONS.atsJobView, PERMISSIONS.atsCandidateCreate, PERMISSIONS.atsCandidateView, PERMISSIONS.atsCandidateEdit, PERMISSIONS.atsCandidateImport, PERMISSIONS.atsCandidateExport, PERMISSIONS.atsApplicationView, PERMISSIONS.atsApplicationCreate, PERMISSIONS.atsApplicationMove, PERMISSIONS.atsInterviewCreate, PERMISSIONS.atsInterviewView, PERMISSIONS.atsInterviewEdit, PERMISSIONS.atsInterviewFeedback, PERMISSIONS.atsAssessmentManage, PERMISSIONS.atsTalentPoolManage, PERMISSIONS.atsAnalyticsView, PERMISSIONS.chatRead, PERMISSIONS.chatSend, PERMISSIONS.chatCreate],

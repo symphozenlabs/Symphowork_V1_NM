@@ -11,7 +11,8 @@ export async function tenantApiRead<T>(
   read: (tx?: TenantTransaction) => Promise<T>
 ): Promise<T> {
   try {
-    if (!tenant.organization || !tenant.membership || tenant.membership.status !== 'active' ||
+    if (!tenant.organization || !tenant.membership ||
+        !['active', 'suspended'].includes(tenant.membership.status) ||
         tenant.membership.organizationId !== tenant.organization.id) {
       throw new AppError('FORBIDDEN', 'Organization access is required.', 403);
     }

@@ -1,5 +1,5 @@
 import { errorResponse, AppError } from "@/lib/errors";
-import { resolveTenantContext } from "@/modules/tenancy/context";
+import { assertActiveMembership, resolveTenantContext } from "@/modules/tenancy/context";
 import { createConversation, listConversations } from "@/modules/collaboration/service";
 import { createConversationSchema, parseBody } from "@/modules/collaboration/validation";
 
@@ -22,6 +22,7 @@ export async function POST(request: Request) {
   try {
     const tenant = await resolveTenantContext();
     if (!tenant.organization) throw new AppError("FORBIDDEN", "Organization context is required.", 403);
+    assertActiveMembership(tenant);
     const body = parseBody(createConversationSchema, await request.json());
     const conversation = await createConversation({
       organizationId: tenant.organization.id,

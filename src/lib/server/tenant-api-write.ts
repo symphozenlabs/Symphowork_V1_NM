@@ -10,8 +10,18 @@ export async function tenantApiWrite<T>(
   write: (tx?: TenantTransaction) => Promise<T>
 ): Promise<T> {
   try {
-    if (!tenant.organization || !tenant.membership || tenant.membership.status !== 'active' ||
+    if (!tenant.organization || !tenant.membership ||
         tenant.membership.organizationId !== tenant.organization.id) {
+      throw new AppError('FORBIDDEN', 'Organization access is required.', 403);
+    }
+    if (tenant.membership.status === 'suspended') {
+      throw new AppError(
+        'FORBIDDEN',
+        'Your organization access is currently suspended (read-only). Changes cannot be made until reactivation.',
+        403
+      );
+    }
+    if (tenant.membership.status !== 'active') {
       throw new AppError('FORBIDDEN', 'Organization access is required.', 403);
     }
     return await database().transaction(async (tx) => {

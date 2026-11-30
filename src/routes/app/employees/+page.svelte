@@ -25,12 +25,20 @@ import WorkforceDirectoryTable from "$lib/components/employees/WorkforceDirector
           </p>
         </div>
 
-        {#if canCreate}<div class="shrink-0">
+        <div class="flex items-center gap-2 shrink-0">
+          {#if tenant.role?.key === "ORGANIZATION_OWNER" && (!user.platformRole || user.platformRole === "NONE")}
+            <LinkButton size="sm" variant="outline" class="gap-1.5" href="/app/employees/audit">
+              <SvgIcon name="History" class="h-4 w-4" />
+              <span>Lifecycle Audit</span>
+            </LinkButton>
+          {/if}
+          {#if canCreate}
             <LinkButton size="sm" class="gap-1.5" href="/app/employees/new">
-                <SvgIcon name="UserPlus" class="h-4 w-4" />
-                <span>Onboard Employee</span>
-              </LinkButton>
-          </div>{/if}
+              <SvgIcon name="UserPlus" class="h-4 w-4" />
+              <span>Onboard Employee</span>
+            </LinkButton>
+          {/if}
+        </div>
       </div>
 
       

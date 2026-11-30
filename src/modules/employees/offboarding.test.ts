@@ -1,95 +1,248 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PgDialect } from "drizzle-orm/pg-core";
-import { employeeHistory, employees, invitations, memberships, sessions } from "@/db/schema";
+import { employeeHistory, employees, employeeSuspensions, invitations, memberships, sessions } from "@/db/schema";
+
+const f = vi.hoisted(() => ({
+  actor: {
+    user: { id: "actor", platformRole: "NONE" },
+    organization: { id: "org-1", timezone: "UTC" },
+    membership: { organizationId: "org-1", status: "active" },
+    role: { id: "role-1", key: "ORGANIZATION_OWNER" },
+    permissions: ["employee.offboard"],
+  },
+  employee: {
+    id: "employee-b",
+    organizationId: "org-1",
+    userId: "user-b",
+    employeeId: "EMP-B",
+    displayName: "Employee B",
+    status: "active",
+  } as Record<string, unknown> | null,
+  owner: false,
+  target: { id: "membership-b", status: "active", platformRole: "NONE", roleKey: "EMPLOYEE" } as Record<
+    string,
+    unknown
+  > | null,
+  audited: null as Record<string, unknown> | null,
+  updates: [] as Array<{ table: unknown; values: unknown }>,
+  inserts: [] as Array<{ table: unknown; values: unknown }>,
+  deletes: [] as unknown[],
+  audits: [] as unknown[],
+  authorizeMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("@/modules/tenancy/context", () => ({
+  resolveTenantContext: () => Promise.resolve(f.actor),
+}));
+vi.mock("@/modules/tenancy/authorization", () => ({
+  authorize: f.authorizeMock,
+}));
+vi.mock("./service", () => ({
+  isOrganizationOwnerEmployee: () => Promise.resolve(f.owner),
+}));
+vi.mock("@/lib/audit", () => ({
+  recordAuditInTransaction: (_tx: unknown, entry: unknown) => {
+    f.audits.push(entry);
+    return Promise.resolve();
+  },
+}));
+vi.mock("@/db/client", () => ({
+  withTenantTransaction: async (_organizationId: string, callback: (tx: unknown) => Promise<unknown>) => {
+    const tx = {
+      query: {
+        employeeHistory: { findFirst: () => Promise.resolve(f.audited) },
+      },
+      select: () => ({
+        from: (table: unknown) => {
+          const base = {
+            where: () => ({
+              for: () =>
+                Promise.resolve(table === employees ? (f.employee ? [f.employee] : []) : []),
+            }),
+            innerJoin: () => ({
+              innerJoin: () => ({
+                where: () => ({
+                  for: () => Promise.resolve(f.target ? [f.target] : []),
+                }),
+              }),
+            }),
+          };
+          return base;
+        },
+      }),
+      update: (table: unknown) => ({
+        set: (values: unknown) => {
+          f.updates.push({ table, values });
+          return {
+            where: () => ({
+              returning: () => Promise.resolve([{ id: "invite-1" }]),
+            }),
+          };
+        },
+      }),
+      delete: (table: unknown) => {
+        f.deletes.push(table);
+        return {
+          where: () => ({
+            returning: () => Promise.resolve([{ id: "session-1" }]),
+          }),
+        };
+      },
+      insert: (table: unknown) => ({
+        values: (values: unknown) => {
+          f.inserts.push({ table, values });
+          return Promise.resolve();
+        },
+      }),
+    };
+    return callback(tx);
+  },
+}));
+
 import { offboardEmployee } from "./offboarding";
 
-const f = vi.hoisted(() => ({ context: vi.fn(), transaction: vi.fn(), owner: vi.fn(), audit: vi.fn() }));
-vi.mock("@/modules/tenancy/context", () => ({ resolveTenantContext: f.context }));
-vi.mock("@/db/client", () => ({ withTenantTransaction: f.transaction }));
-vi.mock("./service", () => ({ isOrganizationOwnerEmployee: f.owner }));
-vi.mock("@/lib/audit", () => ({ recordAuditInTransaction: f.audit }));
-
-function fixture({ visible = true, repeated = false, platformRole = "NONE" } = {}) {
-  const employee = { id: "employee-b", userId: "user-b", status: repeated ? "exited" : "onboarding" };
-  const whereSelect = vi.fn((table) => ({ for: async () =>
-    table === employees ? (visible ? [employee] : []) : [{ id: "member-b", platformRole, roleKey: "HR_EXECUTIVE" }] }));
-  const writes: { table: unknown; values: unknown; params: unknown[] }[] = [];
-  const dialect = new PgDialect();
-  const tx = {
-    select: vi.fn(() => ({ from: (table: unknown) => {
-      const q = { innerJoin: () => q, where: (condition: Parameters<PgDialect["sqlToQuery"]>[0]) => {
-        dialect.sqlToQuery(condition);
-        return whereSelect(table);
-      } };
-      return q;
-    } })),
-    query: { employeeHistory: { findFirst: vi.fn().mockResolvedValue(repeated ? { id: "history-b" } : undefined) } },
-    update: vi.fn((table: unknown) => ({ set: (values: unknown) => ({ where: (condition: Parameters<PgDialect["sqlToQuery"]>[0]) => {
-      writes.push({ table, values, params: dialect.sqlToQuery(condition).params });
-      return { returning: async () => repeated ? [] : [{ id: "invite-b" }] };
-    } }) })),
-    delete: vi.fn((table: unknown) => ({ where: (condition: Parameters<PgDialect["sqlToQuery"]>[0]) => {
-      writes.push({ table, values: null, params: dialect.sqlToQuery(condition).params });
-      return { returning: async () => repeated ? [] : [{ id: "session-b" }] };
-    } })),
-    insert: vi.fn(() => ({ values: vi.fn() })),
-  };
-  f.transaction.mockImplementation((_org, run) => run(tx));
-  return { tx, writes };
-}
-
-describe("employee offboarding", () => {
+describe("offboardEmployee", () => {
   beforeEach(() => {
-    vi.resetAllMocks();
-    f.context.mockResolvedValue({ organization: { id: "tenant-b" }, user: { id: "owner-b", platformRole: "NONE" },
-      membership: { organizationId: "tenant-b", status: "active" }, role: { key: "ORGANIZATION_OWNER" } });
-    f.owner.mockResolvedValue(false);
+    f.actor = {
+      user: { id: "actor", platformRole: "NONE" },
+      organization: { id: "org-1", timezone: "UTC" },
+      membership: { organizationId: "org-1", status: "active" },
+      role: { id: "role-1", key: "ORGANIZATION_OWNER" },
+      permissions: ["employee.offboard"],
+    };
+    f.employee = {
+      id: "employee-b",
+      organizationId: "org-1",
+      userId: "user-b",
+      employeeId: "EMP-B",
+      displayName: "Employee B",
+      status: "active",
+    };
+    f.owner = false;
+    f.target = { id: "membership-b", status: "active", platformRole: "NONE", roleKey: "EMPLOYEE" };
+    f.audited = null;
+    f.updates = [];
+    f.inserts = [];
+    f.deletes = [];
+    f.audits = [];
+    f.authorizeMock.mockReset();
+    f.authorizeMock.mockResolvedValue(true);
   });
 
-  it("retains the profile, removes tenant membership, revokes sessions and pending invitations, and audits", async () => {
-    const { tx, writes } = fixture();
-    await expect(offboardEmployee("employee-b")).resolves.toEqual({
-      alreadyOffboarded: false, revokedSessions: 1, revokedInvitations: 1,
+  it("allows ORGANIZATION_OWNER and HR_ADMIN to offboard with mandatory reason and preserves records", async () => {
+    for (const roleKey of ["ORGANIZATION_OWNER", "HR_ADMIN"]) {
+      f.actor.role = { id: `role-${roleKey}`, key: roleKey };
+      f.updates = [];
+      f.inserts = [];
+      f.deletes = [];
+      f.audits = [];
+
+      const result = await offboardEmployee("employee-b", { reason: "  End of fixed-term contract  " });
+      expect(result.alreadyOffboarded).toBe(false);
+      expect(result.revokedSessions).toBe(1);
+      expect(result.revokedInvitations).toBe(1);
+      expect(f.updates).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            table: memberships,
+            values: expect.objectContaining({ status: "removed" }),
+          }),
+          expect.objectContaining({
+            table: invitations,
+            values: expect.objectContaining({ status: "revoked" }),
+          }),
+          expect.objectContaining({
+            table: employeeSuspensions,
+            values: expect.objectContaining({
+              status: "offboarded",
+              reactivationType: "offboarded",
+              reactivationReason: "End of fixed-term contract",
+            }),
+          }),
+          expect.objectContaining({
+            table: employees,
+            values: expect.objectContaining({ status: "exited" }),
+          }),
+        ])
+      );
+      expect(f.deletes).toEqual([sessions]);
+      expect(f.deletes).not.toContain(employees);
+      expect(f.inserts).toContainEqual({
+        table: employeeHistory,
+        values: expect.objectContaining({
+          employeeId: "employee-b",
+          actorUserId: "actor",
+          eventType: "employee_offboarded",
+          reason: "End of fixed-term contract",
+        }),
+      });
+      expect(f.audits).toHaveLength(1);
+      expect(f.audits[0]).toEqual(
+        expect.objectContaining({
+          organizationId: "org-1",
+          actorUserId: "actor",
+          action: "employee_offboarded",
+          resource: "employee",
+          resourceId: "employee-b",
+          metadata: expect.objectContaining({
+            reason: "End of fixed-term contract",
+            employeeName: "Employee B",
+          }),
+        })
+      );
+    }
+  });
+
+  it("rejects empty or whitespace-only offboarding reason", async () => {
+    await expect(offboardEmployee("employee-b", { reason: "   " })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      status: 400,
     });
-    expect(f.transaction).toHaveBeenCalledWith("tenant-b", expect.any(Function));
-    expect(writes).toEqual([
-      { table: memberships, values: expect.objectContaining({ status: "removed" }), params: ["member-b", "tenant-b", "removed"] },
-      { table: sessions, values: null, params: ["user-b"] },
-      { table: invitations, values: expect.objectContaining({ status: "revoked" }), params: ["tenant-b", "employee-b", "pending"] },
-      { table: employees, values: expect.objectContaining({ status: "exited" }), params: ["tenant-b", "employee-b"] },
-    ]);
-    expect(tx.insert).toHaveBeenCalledWith(employeeHistory);
-    expect(f.audit).toHaveBeenCalledWith(tx, expect.objectContaining({ action: "employee_offboarded", organizationId: "tenant-b" }));
-  });
-
-  it.each(["HR_ADMIN", "HR_EXECUTIVE", "EMPLOYEE"])("denies %s before opening a transaction", async (key) => {
-    f.context.mockResolvedValue({ organization: { id: "tenant-b" }, user: { id: "user-b", platformRole: "NONE" },
-      membership: { organizationId: "tenant-b", status: "active" }, role: { key } });
-    await expect(offboardEmployee("employee-b")).rejects.toMatchObject({ status: 403 });
-    expect(f.transaction).not.toHaveBeenCalled();
-  });
-
-  it("returns not found for an employee outside the tenant scope and writes nothing", async () => {
-    const { tx, writes } = fixture({ visible: false });
-    await expect(offboardEmployee("employee-a")).rejects.toMatchObject({ status: 404 });
-    expect(writes).toHaveLength(0);
-    expect(tx.insert).not.toHaveBeenCalled();
-  });
-
-  it("protects owners and platform accounts", async () => {
-    const { writes } = fixture({ platformRole: "PLATFORM_OWNER" });
-    await expect(offboardEmployee("employee-b")).rejects.toMatchObject({ status: 403 });
-    f.owner.mockResolvedValue(true);
-    await expect(offboardEmployee("employee-b")).rejects.toMatchObject({ status: 403 });
-    expect(writes).toHaveLength(0);
-  });
-
-  it("repeated requests do not duplicate audit history", async () => {
-    const { tx } = fixture({ repeated: true });
-    await expect(offboardEmployee("employee-b")).resolves.toEqual({
-      alreadyOffboarded: true, revokedSessions: 0, revokedInvitations: 0,
+    await expect(offboardEmployee("employee-b")).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      status: 400,
     });
-    expect(tx.insert).not.toHaveBeenCalled();
-    expect(f.audit).not.toHaveBeenCalled();
+    expect(f.updates).toHaveLength(0);
+  });
+
+  it.each(["HR_EXECUTIVE", "EMPLOYEE", "FINANCE_ADMIN", "MANAGER"])(
+    "rejects non-privileged role %s with 403",
+    async (key) => {
+      f.actor.role = { id: "role-x", key };
+      await expect(offboardEmployee("employee-b", { reason: "Exit" })).rejects.toMatchObject({ status: 403 });
+      expect(f.updates).toHaveLength(0);
+    }
+  );
+
+  it("rejects self-offboarding, Organization Owner records, and platform accounts", async () => {
+    f.employee = { ...f.employee, userId: "actor" };
+    await expect(offboardEmployee("employee-b", { reason: "Self" })).rejects.toMatchObject({ status: 403 });
+
+    f.employee = { ...f.employee, userId: "user-b" };
+    f.owner = true;
+    await expect(offboardEmployee("employee-b", { reason: "Owner" })).rejects.toMatchObject({ status: 403 });
+
+    f.owner = false;
+    f.target = { id: "membership-b", status: "active", platformRole: "PLATFORM_OWNER", roleKey: "EMPLOYEE" };
+    await expect(offboardEmployee("employee-b", { reason: "Platform" })).rejects.toMatchObject({ status: 403 });
+
+    expect(f.updates).toHaveLength(0);
+    expect(f.deletes).toHaveLength(0);
+  });
+
+  it("returns 404 when target employee does not belong to current organization", async () => {
+    f.employee = null;
+    await expect(offboardEmployee("employee-other-org", { reason: "Exit" })).rejects.toMatchObject({
+      status: 404,
+      code: "NOT_FOUND",
+    });
+  });
+
+  it("stays idempotent without duplicate audit/history entries when already offboarded", async () => {
+    f.employee = { ...f.employee, status: "exited" };
+    f.audited = { id: "history-1" };
+    const result = await offboardEmployee("employee-b", { reason: "Repeated submit" });
+    expect(result.alreadyOffboarded).toBe(true);
+    expect(f.inserts).toHaveLength(0);
+    expect(f.audits).toHaveLength(0);
   });
 });

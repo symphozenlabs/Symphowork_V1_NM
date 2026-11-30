@@ -2,8 +2,11 @@
   import { goto, pushState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
+  import { isSuspendedContext, type Context } from "$lib/auth/policy";
   import { api, mutation } from "$lib/client/api";
   import Button from "../ui/Button.svelte";
+
+  const isReadOnly = $derived(isSuspendedContext((page?.data as { context?: Context } | undefined)?.context));
 
   type Item = {
     id: string;
@@ -91,7 +94,7 @@
     }
     event.preventDefault();
     error = "";
-    if (!item.readAt) {
+    if (!item.readAt && !isReadOnly) {
       try {
         await mutation("/api/app/notifications/" + item.id, "POST");
         items = items.map((entry) =>
@@ -120,9 +123,11 @@
 <div class="space-y-4">
   <div class="flex items-center justify-between">
     <p class="text-sm text-muted">{unread} unread</p>
-    <Button size="sm" variant="secondary" disabled={busy || unread === 0} onclick={() => mark()}>
-      Mark all read
-    </Button>
+    {#if !isReadOnly}
+      <Button size="sm" variant="secondary" disabled={busy || unread === 0} onclick={() => mark()}>
+        Mark all read
+      </Button>
+    {/if}
   </div>
 
   {#if error}
@@ -143,7 +148,7 @@
             <p class="mt-1 text-sm text-muted">{item.message}</p>
             <p class="mt-2 text-xs text-muted">{new Date(item.createdAt).toLocaleString()}</p>
           </div>
-          {#if !item.readAt}
+          {#if !item.readAt && !isReadOnly}
             <Button size="sm" variant="ghost" disabled={busy} onclick={() => mark(item.id)}>
               Mark read
             </Button>

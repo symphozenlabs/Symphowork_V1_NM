@@ -1,6 +1,6 @@
 import { errorResponse, AppError } from "@/lib/errors";
 import { enforceRateLimit } from "@/lib/rate-limit";
-import { resolveTenantContext } from "@/modules/tenancy/context";
+import { assertActiveMembership, resolveTenantContext } from "@/modules/tenancy/context";
 import { listMessages, sendMessage } from "@/modules/collaboration/service";
 import { conversationIdParamSchema, parseBody, sendMessageSchema } from "@/modules/collaboration/validation";
 
@@ -17,7 +17,7 @@ export async function GET(request: Request, context: { params: { conversationId:
     const before = beforeParam ? new Date(beforeParam) : undefined;
     const afterParam = url.searchParams.get("after");
     const after = afterParam ? new Date(afterParam) : undefined;
-    const markRead = url.searchParams.get("markRead") === "true";
+    const markRead = tenant.membership?.status === "active" && url.searchParams.get("markRead") === "true";
 
     const result = await listMessages({
       organizationId: tenant.organization.id,
@@ -47,6 +47,7 @@ export async function POST(request: Request, context: { params: { conversationId
   try {
     const tenant = await resolveTenantContext();
     if (!tenant.organization) throw new AppError("FORBIDDEN", "Organization context is required.", 403);
+    assertActiveMembership(tenant);
     enforceRateLimit(`chat:msg:${tenant.organization.id}:${tenant.user.id}`, 60, 60000);
     const { conversationId: rawId } = context.params;
     const conversationId = conversationIdParamSchema.parse(rawId);

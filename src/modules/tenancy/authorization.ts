@@ -1,10 +1,11 @@
+import { getRequestEvent } from "$app/server";
 import { memoizeRequest, getRequestCacheStore } from '@/lib/server/request-cache';
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { memberships, permissions, rolePermissions, roles } from "@/db/schema";
 import { AppError } from "@/lib/errors";
 import { getSessionUser, requireSession } from "@/modules/identity/auth";
-import { ALL_PERMISSION_KEYS, type Permission, ROLE_PERMISSIONS } from "@/modules/rbac/permissions";
+import { ALL_PERMISSION_KEYS, type Permission, ROLE_PERMISSIONS, isReadOnlyPermission } from "@/modules/rbac/permissions";
 import { getCachedTenantContext } from "@/modules/tenancy/context";
 
 export const getRolePermissionSet = memoizeRequest(async (roleId: string, knownRoleKey?: string): Promise<Set<string>> => {
@@ -53,6 +54,15 @@ export const getRolePermissionSet = memoizeRequest(async (roleId: string, knownR
   return set;
 });
 
+function isHttpMutationRequest(): boolean {
+  try {
+    const method = getRequestEvent()?.request?.method;
+    return Boolean(method && !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()));
+  } catch {
+    return false;
+  }
+}
+
 export interface CanInput {
   userId: string;
   organizationId?: string;
@@ -96,7 +106,7 @@ export async function can(input: CanInput) {
       cached &&
       cached.user.id === input.userId &&
       cached.organization?.id === input.organizationId &&
-      cached.membership?.status === "active"
+      (cached.membership?.status === "active" || cached.membership?.status === "suspended")
     ) {
       membership = cached.membership;
       role = role ?? cached.role;
@@ -109,11 +119,18 @@ export async function can(input: CanInput) {
       where: and(
         eq(memberships.userId, input.userId),
         eq(memberships.organizationId, input.organizationId),
-        eq(memberships.status, "active")
+        inArray(memberships.status, ["active", "suspended"])
       ),
     });
   }
-  if (!membership) return false;
+  if (!membership || !["active", "suspended"].includes(membership.status)) return false;
+
+  // Suspended memberships are strictly read-only across all endpoints and services.
+  if (membership.status === "suspended") {
+    if (isHttpMutationRequest() || !isReadOnlyPermission(input.permission)) {
+      return false;
+    }
+  }
 
   // Organization Owners have unrestricted tenant permissions by policy
   if (role?.key === "ORGANIZATION_OWNER" || role?.key === "ORG_ADMIN") {
@@ -216,7 +233,7 @@ export async function canAny(input: CanAnyInput): Promise<boolean> {
       cached &&
       cached.user.id === input.userId &&
       cached.organization?.id === input.organizationId &&
-      cached.membership?.status === "active"
+      (cached.membership?.status === "active" || cached.membership?.status === "suspended")
     ) {
       membership = cached.membership;
       role = role ?? cached.role;
@@ -229,11 +246,18 @@ export async function canAny(input: CanAnyInput): Promise<boolean> {
       where: and(
         eq(memberships.userId, input.userId),
         eq(memberships.organizationId, input.organizationId),
-        eq(memberships.status, "active")
+        inArray(memberships.status, ["active", "suspended"])
       ),
     });
   }
-  if (!membership) return false;
+  if (!membership || !["active", "suspended"].includes(membership.status)) return false;
+
+  const candidatePermissions =
+    membership.status === "suspended"
+      ? (isHttpMutationRequest() ? [] : input.permissions.filter((p) => isReadOnlyPermission(p)))
+      : input.permissions;
+
+  if (candidatePermissions.length === 0) return false;
 
   if (role?.key === "ORGANIZATION_OWNER" || role?.key === "ORG_ADMIN") {
     return true;
@@ -242,20 +266,20 @@ export async function canAny(input: CanAnyInput): Promise<boolean> {
   if (contextPermissions) {
     const hasAny =
       contextPermissions instanceof Set
-        ? input.permissions.some((p) => (contextPermissions as Set<string>).has(p))
-        : input.permissions.some((p) => (contextPermissions as readonly string[]).includes(p));
+        ? candidatePermissions.some((p) => (contextPermissions as Set<string>).has(p))
+        : candidatePermissions.some((p) => (contextPermissions as readonly string[]).includes(p));
     if (hasAny) return true;
   }
 
   if (role?.key && ROLE_PERMISSIONS[role.key]) {
     const staticPerms = ROLE_PERMISSIONS[role.key];
-    if (input.permissions.some((p) => staticPerms.includes(p))) {
+    if (candidatePermissions.some((p) => staticPerms.includes(p))) {
       return true;
     }
   }
 
   const permSet = await getRolePermissionSet(membership.roleId, role?.key);
-  return input.permissions.some((p) => permSet.has(p));
+  return candidatePermissions.some((p) => permSet.has(p));
 }
 
 export interface AuthorizeAnyInput {
@@ -291,6 +315,3 @@ export async function authorizeAny(input: AuthorizeAnyInput) {
 
   return user;
 }
-
-
-

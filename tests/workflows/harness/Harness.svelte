@@ -37,6 +37,10 @@ import FeatureFlags from '$lib/components/platform/FeatureFlagToggle.svelte';
 import AuditList from '$lib/components/platform/PlatformAuditList.svelte';
 import Directory from '$lib/components/employees/WorkforceDirectoryTable.svelte';
 import EditEmployee from '$lib/components/employees/EditEmployeeDialog.svelte';
+import ManageAccessModal from '$lib/components/employees/ManageEmployeeAccessModal.svelte';
+import OwnerLifecycleAudit from '$lib/components/employees/OwnerLifecycleAuditView.svelte';
+import OffboardedAccountView from '$lib/components/account/OffboardedAccountView.svelte';
+import SuspendedAccountView from '$lib/components/account/SuspendedAccountView.svelte';
 import GrowthHud from '$lib/components/hud/EnterpriseGrowthHud.svelte';
 import ConstellationHud from '$lib/components/hud/EcosystemConstellationHud.svelte';
 import NetworkHud from '$lib/components/hud/WorkforceNetworkHud.svelte';
@@ -50,16 +54,24 @@ const view=params.get('view');
 const canMarkPaid=params.get('canMarkPaid')!=='false';
 const canViewMyPayslips=params.get('canViewMyPayslips')!=='false';
 const shellRole=params.get('role')||'EMPLOYEE';
+const shellSuspended=params.get('suspended')==='true';
 const compatRole=shellRole==='ORG_ADMIN'?'ORGANIZATION_OWNER':shellRole==='FINANCE_MANAGER'?'FINANCE_ADMIN':shellRole;
 const shellPerms=compatRole==='ORGANIZATION_OWNER'?[...ALL_PERMISSION_KEYS]:[...(ROLE_PERMISSIONS[compatRole]??[])];
 const shellContext={
   user:{id:'u-1',email:'fixture@example.test',fullName:'Fixture User',platformRole:'NONE',mustChangePassword:false},
   organization:{id:'org-1',name:'Acme Org',timezone:'UTC'},
-  membership:{organizationId:'org-1',status:'active'},
+  membership:{organizationId:'org-1',status:shellSuspended?'suspended':'active'},
   role:{id:'r-1',key:shellRole},
   permissions:shellPerms,
   navigationPermissions:shellPerms,
   isDepartmentManager:false,
+  suspension:shellSuspended?{
+    id:'susp-fixture',
+    reason:'Pending HR inquiry',
+    suspendedAt:'2026-10-10T00:00:00.000Z',
+    scheduledReactivationDate:'2026-12-31',
+    scheduledReactivationAt:'2026-12-30T18:30:00.000Z',
+  }:null,
 };
 
 const sampleEmployee = {
@@ -160,6 +172,24 @@ const sampleEmployee = {
   <Payroll {canMarkPaid} {canViewMyPayslips}/>
 {:else if view==='shell'}
   <AppShell context={shellContext}><p>Shell fixture ready for {shellRole}</p></AppShell>
+{:else if view==='account-offboarded'}
+  <OffboardedAccountView
+    organizationName={params.get('org') || 'Acme Corporation'}
+    user={{ fullName: 'Charlie Offboard', email: 'charlie@acme.test' }}
+  />
+{:else if view==='account-suspended'}
+  <SuspendedAccountView
+    organizationName={params.get('org') || 'Acme Corporation'}
+    timezone="Asia/Kolkata"
+    user={{ fullName: 'Alice Suspended', email: 'alice@acme.test' }}
+    suspension={{
+      id: 'susp-1',
+      reason: 'Pending compliance review',
+      suspendedAt: '2026-11-20T09:00:00.000Z',
+      scheduledReactivationDate: '2026-12-31',
+      scheduledReactivationAt: '2026-12-30T18:30:00.000Z',
+    }}
+  />
 {:else if view==='payslips'}
   <Payslips/>
 {:else if view==='attendance'}
@@ -175,6 +205,83 @@ const sampleEmployee = {
   }]} total={1} page={1} pageSize={10} pageCount={1}/>
 {:else if view==='edit-employee'}
   <EditEmployee open={dialogOpen} employee={sampleEmployee} currentUserRole="ORGANIZATION_OWNER" isOwnerViewer={true} onSuccess={()=>saved=true} onOpenChange={(o)=>dialogOpen=o}/>
+{:else if view==='manage-access'}
+  <ManageAccessModal bind:open={dialogOpen} employee={{id:'emp-1',employeeId:'EMP-001',displayName:'Neha Sharma',status:'active',userId:'u-emp-1'}} organizationTimezone="Asia/Kolkata" onCompleted={()=>{saved=true;}}/>
+{:else if view==='lifecycle-audit'}
+  <OwnerLifecycleAudit
+    employees={[{id:'emp-1',displayName:'Neha Sharma',employeeId:'EMP-001',status:'active'},{id:'emp-2',displayName:'Rajesh Kumar',employeeId:'EMP-002',status:'exited'}]}
+    initialEvents={[
+      {
+        id:'ev-1',
+        employeeUuid:'emp-1',
+        employeeId:'EMP-001',
+        employeeName:'Neha Sharma',
+        currentEmployeeStatus:'active',
+        action:'employee_suspended',
+        actorId:'u-hr',
+        actorName:'Hannah Admin',
+        actorEmail:'hannah@acme.test',
+        actorUnavailable:false,
+        reason:'Security policy verification',
+        previousStatus:'active',
+        newStatus:'active',
+        previousMembershipStatus:'active',
+        newMembershipStatus:'suspended',
+        suspensionStartDate:'2026-10-10T09:00:00.000Z',
+        scheduledReactivationDate:'2026-10-20',
+        scheduledReactivationAt:'2026-10-19T18:30:00.000Z',
+        actualReactivatedAt:null,
+        offboardedAt:null,
+        eventTimestamp:'2026-10-10T09:00:00.000Z',
+      },
+      {
+        id:'ev-2',
+        employeeUuid:'emp-1',
+        employeeId:'EMP-001',
+        employeeName:'Neha Sharma',
+        currentEmployeeStatus:'active',
+        action:'employee_auto_reactivated',
+        actorId:null,
+        actorName:'System (Automatic Reactivation)',
+        actorEmail:null,
+        actorUnavailable:false,
+        reason:'Automatic scheduled reactivation',
+        previousStatus:'active',
+        newStatus:'active',
+        previousMembershipStatus:'suspended',
+        newMembershipStatus:'active',
+        suspensionStartDate:'2026-10-10T09:00:00.000Z',
+        scheduledReactivationDate:'2026-10-20',
+        scheduledReactivationAt:'2026-10-19T18:30:00.000Z',
+        actualReactivatedAt:'2026-10-19T18:30:05.000Z',
+        offboardedAt:null,
+        eventTimestamp:'2026-10-19T18:30:05.000Z',
+      },
+      {
+        id:'ev-3',
+        employeeUuid:'emp-2',
+        employeeId:'EMP-002',
+        employeeName:'Rajesh Kumar',
+        currentEmployeeStatus:'exited',
+        action:'joining',
+        actorId:null,
+        actorName:null,
+        actorEmail:null,
+        actorUnavailable:true,
+        reason:null,
+        previousStatus:null,
+        newStatus:'active',
+        previousMembershipStatus:null,
+        newMembershipStatus:null,
+        suspensionStartDate:null,
+        scheduledReactivationDate:null,
+        scheduledReactivationAt:null,
+        actualReactivatedAt:null,
+        offboardedAt:null,
+        eventTimestamp:'2025-01-02T09:00:00.000Z',
+      }
+    ]}
+  />
 {:else if view==='growth-hud'}
   <GrowthHud/>
 {:else if view==='constellation-hud'}

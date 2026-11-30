@@ -1,7 +1,9 @@
 import { and, count, eq, gte, lte, sql } from "drizzle-orm";
-import { db } from "@/db/client";
+import { db, withTenantTransaction } from "@/db/client";
 import { attendanceRecords, atsApplications, atsCandidates, atsInterviews, atsJobs, atsRequisitions, collaborationProjects, collaborationTasks, departments, employees, expenseClaims, leaveApplications, payrollRuns } from "@/db/schema";
 import { authorize, can } from "@/modules/tenancy/authorization";
+import { getCachedTenantContext } from "@/modules/tenancy/context";
+import { buildEmployeeDirectoryVisibilitySql, resolveEmployeeEffectiveRole, type EmployeeVisibilityViewer } from "@/modules/employees/visibility";
 
 export type ReportFilter = { from?: string; to?: string; departmentId?: string; employeeId?: string; projectId?: string; status?: string };
 function dateRange(column: typeof employees.joiningDate | typeof attendanceRecords.attendanceDate | typeof expenseClaims.expenseDate, filters: ReportFilter = {}) { return and(filters.from ? gte(column, filters.from) : undefined, filters.to ? lte(column, filters.to) : undefined); }
@@ -9,9 +11,39 @@ function statusFilter(table: { status: unknown }, filters: ReportFilter = {}) { 
 async function scalar<T>(query: Promise<Array<{ value: T }>>, fallback: T) { const [row] = await query; return row?.value ?? fallback; }
 async function groupedStatus(table: typeof attendanceRecords | typeof leaveApplications | typeof expenseClaims | typeof payrollRuns, organizationId: string, filters: ReportFilter = {}) { return db.select({ status: table.status, value: count() }).from(table).where(and(eq(table.organizationId, organizationId), statusFilter(table, filters))).groupBy(table.status); }
 
-export async function employeeReport(input: { organizationId: string; userId: string; filters?: ReportFilter }) { await authorize({ organizationId: input.organizationId, permission: "report.employee" }); const filters = input.filters ?? {}; const base = and(eq(employees.organizationId, input.organizationId), filters.departmentId ? eq(employees.departmentId, filters.departmentId) : undefined, filters.employeeId ? eq(employees.id, filters.employeeId) : undefined); const [total, active, inactive, recent] = await Promise.all([scalar(db.select({ value: count() }).from(employees).where(and(base, dateRange(employees.joiningDate, filters))), 0), scalar(db.select({ value: count() }).from(employees).where(and(base, eq(employees.status, "active"))), 0), scalar(db.select({ value: count() }).from(employees).where(and(base, eq(employees.status, "inactive"))), 0), scalar(db.select({ value: count() }).from(employees).where(and(base, gte(employees.joiningDate, filters.from ?? new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10)))), 0)]); const departmentsRows = await db.select({ department: departments.name, value: count() }).from(employees).leftJoin(departments, eq(employees.departmentId, departments.id)).where(base).groupBy(departments.name); return { report: "employee", metrics: { total: Number(total), active: Number(active), inactive: Number(inactive), newEmployees: Number(recent) }, breakdown: departmentsRows.map((row) => ({ label: row.department ?? "Unassigned", value: Number(row.value) })) }; }
+export async function employeeReport(input: { organizationId: string; userId: string; filters?: ReportFilter; viewer?: EmployeeVisibilityViewer | null }) {
+  await authorize({ organizationId: input.organizationId, permission: "report.employee" });
+  const filters = input.filters ?? {};
+  return withTenantTransaction(input.organizationId, async (tx) => {
+    let viewer = input.viewer ?? null;
+    if (!viewer) {
+      const cached = await getCachedTenantContext(input.organizationId).catch(() => null);
+      if (cached?.user?.id === input.userId) {
+        viewer = { userId: cached.user.id, roleKey: cached.role?.key ?? null, platformRole: cached.user.platformRole };
+      } else {
+        const effective = await resolveEmployeeEffectiveRole(input.organizationId, { id: "", userId: input.userId }, tx);
+        viewer = { userId: input.userId, roleKey: effective.roleKey, platformRole: effective.platformRole };
+      }
+    }
+    const visibilitySql = buildEmployeeDirectoryVisibilitySql(viewer);
+    const base = and(
+      eq(employees.organizationId, input.organizationId),
+      filters.departmentId ? eq(employees.departmentId, filters.departmentId) : undefined,
+      filters.employeeId ? eq(employees.id, filters.employeeId) : undefined,
+      visibilitySql
+    );
+    const [total, active, inactive, recent] = await Promise.all([
+      scalar(tx.select({ value: count() }).from(employees).where(and(base, dateRange(employees.joiningDate, filters))), 0),
+      scalar(tx.select({ value: count() }).from(employees).where(and(base, eq(employees.status, "active"))), 0),
+      scalar(tx.select({ value: count() }).from(employees).where(and(base, eq(employees.status, "inactive"))), 0),
+      scalar(tx.select({ value: count() }).from(employees).where(and(base, gte(employees.joiningDate, filters.from ?? new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10)))), 0),
+    ]);
+    const departmentsRows = await tx.select({ department: departments.name, value: count() }).from(employees).leftJoin(departments, eq(employees.departmentId, departments.id)).where(base).groupBy(departments.name);
+    return { report: "employee", metrics: { total: Number(total), active: Number(active), inactive: Number(inactive), newEmployees: Number(recent) }, breakdown: departmentsRows.map((row) => ({ label: row.department ?? "Unassigned", value: Number(row.value) })) };
+  });
+}
 
-export async function reportDashboard(input: { organizationId: string; userId: string; filters?: ReportFilter }) {
+export async function reportDashboard(input: { organizationId: string; userId: string; filters?: ReportFilter; viewer?: EmployeeVisibilityViewer | null }) {
   const filters = input.filters ?? {};
   const available = { employee: await can({ userId: input.userId, organizationId: input.organizationId, permission: "report.employee" }), attendance: await can({ userId: input.userId, organizationId: input.organizationId, permission: "report.attendance" }), leave: await can({ userId: input.userId, organizationId: input.organizationId, permission: "report.leave" }), expense: await can({ userId: input.userId, organizationId: input.organizationId, permission: "report.expense" }), recruitment: await can({ userId: input.userId, organizationId: input.organizationId, permission: "report.recruitment" }), project: await can({ userId: input.userId, organizationId: input.organizationId, permission: "report.project" }), task: await can({ userId: input.userId, organizationId: input.organizationId, permission: "report.task" }), payroll: await can({ userId: input.userId, organizationId: input.organizationId, permission: "report.payroll" }) };
   const result: Record<string, unknown> = { available };
@@ -26,4 +58,4 @@ export async function reportDashboard(input: { organizationId: string; userId: s
 }
 
 export async function operationalReport(input: { organizationId: string; userId: string; kind: "attendance" | "leave" | "expense" | "payroll" | "recruitment" | "project" | "task"; filters?: ReportFilter }) { const permission = `report.${input.kind}` as "report.attendance" | "report.leave" | "report.expense" | "report.payroll" | "report.recruitment" | "report.project" | "report.task"; await authorize({ organizationId: input.organizationId, permission }); const table = { attendance: attendanceRecords, leave: leaveApplications, expense: expenseClaims, payroll: payrollRuns, recruitment: atsApplications, project: collaborationProjects, task: collaborationTasks }[input.kind]; const [total] = await db.select({ count: sql<number>`count(*)` }).from(table).where(eq(table.organizationId, input.organizationId)); const statusRows = "status" in table ? await db.select({ status: (table as typeof collaborationTasks).status, count: sql<number>`count(*)` }).from(table).where(eq(table.organizationId, input.organizationId)).groupBy((table as typeof collaborationTasks).status) : []; return { report: input.kind, metrics: { total: Number(total?.count ?? 0) }, breakdown: statusRows.map((row) => ({ status: String(row.status), count: Number(row.count) })) }; }
-export async function exportReportCsv(input: { organizationId: string; userId: string; kind: "employee" | "attendance" | "leave" | "expense" | "payroll" | "recruitment" | "project" | "task"; filters?: ReportFilter }) { await authorize({ organizationId: input.organizationId, permission: "report.export" }); const report = input.kind === "employee" ? await employeeReport(input) : await operationalReport({ ...input, kind: input.kind }); const rows = ["report,metric,value", ...Object.entries(report.metrics).map(([key, value]) => `${input.kind},${key},${value}`)]; return rows.join("\n"); }
+export async function exportReportCsv(input: { organizationId: string; userId: string; kind: "employee" | "attendance" | "leave" | "expense" | "payroll" | "recruitment" | "project" | "task"; filters?: ReportFilter; viewer?: EmployeeVisibilityViewer | null }) { await authorize({ organizationId: input.organizationId, permission: "report.export" }); const report = input.kind === "employee" ? await employeeReport(input) : await operationalReport({ ...input, kind: input.kind }); const rows = ["report,metric,value", ...Object.entries(report.metrics).map(([key, value]) => `${input.kind},${key},${value}`)]; return rows.join("\n"); }

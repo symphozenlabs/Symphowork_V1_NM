@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { and, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { error, isHttpError } from '@sveltejs/kit';
 import { database } from './database';
 import * as schema from './schema';
 import { ALL_PERMISSION_KEYS, ROLE_PERMISSIONS } from '$lib/domain/rbac/permissions';
-import type { Context } from '$lib/auth/policy';
+import type { Context, SuspensionContext } from '$lib/auth/policy';
+import { logger } from '$lib/logger';
 import { logPerf } from '$lib/server/perf-logger';
 
 // Authorization is resolved from the database for every request; never cache it across requests.
@@ -48,7 +49,8 @@ export async function resolveContext(token: string | undefined): Promise<Context
       membership: null,
       role: null,
       permissions: [],
-      isDepartmentManager: false
+      isDepartmentManager: false,
+      suspension: null
     };
 
     if (row.platformRole !== 'NONE') {
@@ -57,21 +59,28 @@ export async function resolveContext(token: string | undefined): Promise<Context
 
     // Consolidated single transaction with parallelized organizational queries
     const orgStart = performance.now();
-    const context = await db.transaction(async tx => {
-      await tx.execute(sql`select set_config('app.current_user_id', ${row.id}, true)`);
-      await tx.execute(sql`select set_config('app.is_platform_owner', 'true', true)`);
-      const [membership] = await tx.select()
+    const { resolved, needsExpiryReconcile } = await db.transaction(async tx => {
+      await tx.execute(sql`select set_config('app.current_user_id', ${row.id}, true), set_config('app.is_platform_owner', 'true', true)`);
+      const membershipRows = await tx.select()
         .from(schema.memberships)
-        .where(and(eq(schema.memberships.userId, row.id), eq(schema.memberships.status, 'active')))
-        .limit(1);
-      await tx.execute(sql`select set_config('app.is_platform_owner', 'false', true)`);
+        .where(and(
+          eq(schema.memberships.userId, row.id),
+          inArray(schema.memberships.status, ['active', 'suspended'])
+        ))
+        .limit(20);
+
+      const prioritizedMemberships = [...membershipRows].sort((a, b) => {
+        if (a.status === b.status) return 0;
+        return a.status === 'active' ? -1 : 1;
+      });
+      const membership = prioritizedMemberships[0];
 
       if (!membership) error(403, 'You do not have access to an organization.');
 
-      await tx.execute(sql`select set_config('app.current_organization_id', ${membership.organizationId}, true)`);
+      await tx.execute(sql`select set_config('app.is_platform_owner', 'false', true), set_config('app.current_organization_id', ${membership.organizationId}, true)`);
 
       // Parallelize remaining relational lookups concurrently within the active transaction
-      const [[organization], [role], assigned, [manager]] = await Promise.all([
+      const [[organization], [role], assigned, [manager], [activeSuspension]] = await Promise.all([
         tx.select({
           id: schema.organizations.id,
           name: schema.organizations.name,
@@ -100,14 +109,39 @@ export async function resolveContext(token: string | undefined): Promise<Context
             eq(schema.employees.organizationId, membership.organizationId),
             eq(schema.employees.userId, row.id),
             inArray(schema.employees.status, ['active', 'probation', 'confirmed', 'notice_period'])
-          )).limit(1)
+          )).limit(1),
+
+        membership.status === 'suspended'
+          ? tx.select()
+              .from(schema.employeeSuspensions)
+              .where(and(
+                eq(schema.employeeSuspensions.organizationId, membership.organizationId),
+                eq(schema.employeeSuspensions.userId, row.id),
+                eq(schema.employeeSuspensions.status, 'active')
+              ))
+              .orderBy(desc(schema.employeeSuspensions.createdAt))
+              .limit(1)
+          : Promise.resolve([undefined])
       ]);
 
       if (!organization) error(403, 'Organization workspace is not available.');
       if (!role) error(403, 'Organization role is not available.');
 
+      const now = new Date();
+      const isExpired = Boolean(activeSuspension && activeSuspension.scheduledReactivationAt <= now);
+
+      const suspension: SuspensionContext | null = activeSuspension && !isExpired
+        ? {
+            id: activeSuspension.id,
+            reason: activeSuspension.reason,
+            suspendedAt: activeSuspension.suspendedAt.toISOString(),
+            scheduledReactivationDate: activeSuspension.scheduledReactivationDate,
+            scheduledReactivationAt: activeSuspension.scheduledReactivationAt.toISOString(),
+          }
+        : null;
+
       const compatibilityRoleKey = role.key === 'ORG_ADMIN' ? 'ORGANIZATION_OWNER' : role.key === 'FINANCE_MANAGER' ? 'FINANCE_ADMIN' : role.key;
-      const resolved: Context = {
+      const contextObj: Context = {
         ...base,
         organization,
         membership: { organizationId: membership.organizationId, status: membership.status },
@@ -118,21 +152,51 @@ export async function resolveContext(token: string | undefined): Promise<Context
         navigationPermissions: compatibilityRoleKey === 'ORGANIZATION_OWNER'
           ? [...ALL_PERMISSION_KEYS]
           : [...(ROLE_PERMISSIONS[compatibilityRoleKey] ?? [])],
-        isDepartmentManager: Boolean(manager)
+        isDepartmentManager: Boolean(manager),
+        suspension
       };
 
-      return resolved;
+      return { resolved: contextObj, needsExpiryReconcile: isExpired };
     });
+
+    if (needsExpiryReconcile && resolved.organization && resolved.membership?.status === 'suspended') {
+      try {
+        const { processExpiredSuspensions } = await import('@/modules/employees/suspension');
+        const outcome = await processExpiredSuspensions({
+          organizationId: resolved.organization.id,
+          userId: row.id
+        });
+        if (outcome.reactivatedCount > 0) {
+          resolved.membership = { ...resolved.membership, status: 'active' };
+          resolved.suspension = null;
+        }
+      } catch {
+        // Keep suspended state fail-closed if expiry reconcile fails
+      }
+    }
 
     const orgDuration = performance.now() - orgStart;
     logPerf('DB', 'org-context', orgDuration, 'RESOLVED', 250);
 
-    return context;
+    return resolved;
   } catch (cause) {
     if (isHttpError(cause)) throw cause;
     // Database exceptions can include SQL parameters such as session hashes.
     // Keep the failure sanitized in logs and responses.
+    const err = cause as { name?: unknown; code?: unknown; cause?: { code?: unknown } } | null;
+    const errorCode =
+      typeof err?.code === 'string'
+        ? err.code
+        : typeof err?.cause?.code === 'string'
+          ? err.cause.code
+          : null;
     console.error('ResolveContext failed; details withheld.');
+    if (errorCode) {
+      logger.error('resolve_context_db_error', {
+        errorName: typeof err?.name === 'string' ? err.name : 'Error',
+        errorCode
+      });
+    }
     error(503, 'The session service is unavailable.');
   }
 }

@@ -4,7 +4,7 @@ import { recordAuditInTransaction } from "@/lib/audit";
 import { ZodError } from "zod";
 import type { RequestEvent, RequestHandler } from "@sveltejs/kit";
 import { errorResponse, AppError } from "@/lib/errors";
-import { resolveTenantContext } from "@/modules/tenancy/context";
+import { assertActiveMembership, resolveTenantContext } from "@/modules/tenancy/context";
 import {
   authorizeSupportCommunication,
   PLATFORM_COMMUNICATION_PERMISSIONS,
@@ -84,7 +84,21 @@ export function download(file: {
   });
 }
 export async function createFromForm(request: Request) {
-  const actor = await staffIdentity();
+  const tenant = await resolveTenantContext();
+  if (!tenant.organization || !tenant.role) {
+    throw new AppError("FORBIDDEN", "Organization membership is required.", 403);
+  }
+  assertActiveMembership(tenant);
+  const actor = {
+    userId: tenant.user.id,
+    submitterUserId: tenant.user.id,
+    submitterName: tenant.user.fullName,
+    submitterEmail: tenant.user.email,
+    organizationId: tenant.organization.id,
+    organizationName: tenant.organization.name,
+    organizationRole: tenant.role.key,
+    userRole: tenant.role.key,
+  };
   const form = await request.formData();
   const file = form.get("file");
   if (file instanceof File && file.size > 2097152)

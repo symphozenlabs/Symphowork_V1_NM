@@ -4,6 +4,7 @@ import { departments, designations, employees } from "@/db/schema";
 import { errorResponse, AppError } from "@/lib/errors";
 import { resolveTenantContext } from "@/modules/tenancy/context";
 import { tenantApiRead } from "@/lib/server/tenant-api-read";
+import { buildEmployeeDirectoryVisibilitySql } from "@/modules/employees/visibility";
 
 export async function GET(request: Request) {
   try {
@@ -14,9 +15,15 @@ export async function GET(request: Request) {
     const query = url.searchParams.get("q")?.trim();
 
     const activeStatuses = ["active", "probation", "confirmed"];
+    const visibilitySql = buildEmployeeDirectoryVisibilitySql({
+      userId: tenant.user.id,
+      roleKey: tenant.role?.key ?? null,
+      platformRole: tenant.user.platformRole,
+    });
     const baseConditions = [
       eq(employees.organizationId, tenant.organization.id),
       inArray(employees.status, activeStatuses as never),
+      ...(visibilitySql ? [visibilitySql] : []),
     ];
 
     if (query) {

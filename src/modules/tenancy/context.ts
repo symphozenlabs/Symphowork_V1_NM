@@ -1,11 +1,19 @@
 import { getRequestEvent } from "$app/server";
 import { memoizeRequest, getRequestCacheStore } from '@/lib/server/request-cache';
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, lte } from "drizzle-orm";
 import { db, withPlatformTransaction, withTenantTransaction, withUserTransaction } from "@/db/client";
-import { memberships, organizations, roles } from "@/db/schema";
+import { employeeSuspensions, memberships, organizations, roles } from "@/db/schema";
 import { AppError } from "@/lib/errors";
 import { requireSession } from "@/modules/identity/auth";
 import { ALL_PERMISSION_KEYS, ROLE_PERMISSIONS } from "@/modules/rbac/permissions";
+
+export type SuspensionDetails = {
+  id: string;
+  reason: string;
+  suspendedAt: string;
+  scheduledReactivationDate: string;
+  scheduledReactivationAt: string;
+};
 
 export type TenantContext =
   | {
@@ -14,6 +22,7 @@ export type TenantContext =
       membership: null;
       role: null;
       permissions: string[];
+      suspension?: null;
     }
   | {
       user: Awaited<ReturnType<typeof requireSession>>;
@@ -21,7 +30,21 @@ export type TenantContext =
       membership: typeof memberships.$inferSelect;
       role: typeof roles.$inferSelect;
       permissions: string[];
+      suspension?: SuspensionDetails | null;
     };
+
+export function assertActiveMembership(context: TenantContext | { membership?: { status: string } | null }): void {
+  if (!context.membership || context.membership.status === "suspended") {
+    throw new AppError(
+      "FORBIDDEN",
+      "Your organization access is currently suspended (read-only). Changes cannot be made until reactivation.",
+      403
+    );
+  }
+  if (context.membership.status !== "active") {
+    throw new AppError("FORBIDDEN", "An active organization membership is required.", 403);
+  }
+}
 
 // Request-scoped WeakMap cache keyed on the immutable RequestEvent cookies object
 const requestContextCache = new WeakMap<object, TenantContext>();
@@ -48,6 +71,7 @@ export async function getCachedTenantContext(organizationId?: string): Promise<T
             membership: { ...svelteContext.membership, roleId: svelteContext.role.id },
             role: svelteContext.role,
             permissions: svelteContext.permissions ?? [],
+            suspension: svelteContext.suspension ?? null,
           } as TenantContext;
         }
       }
@@ -94,6 +118,58 @@ export function clearCachedTenantContext(cookieStore: object): void {
   requestContextCache.delete(cookieStore);
 }
 
+async function reconcileSuspendedMembershipIfExpired(
+  organizationId: string,
+  userId: string
+): Promise<{ reactivated: boolean; suspension: SuspensionDetails | null }> {
+  try {
+    if (typeof withTenantTransaction !== "function") {
+      return { reactivated: false, suspension: null };
+    }
+    const { processExpiredSuspensions } = await import("@/modules/employees/suspension");
+    const now = new Date();
+    const expiredCheck = await withTenantTransaction(organizationId, async (tx) => {
+      const [activeRow] = await tx
+        .select()
+        .from(employeeSuspensions)
+        .where(
+          and(
+            eq(employeeSuspensions.organizationId, organizationId),
+            eq(employeeSuspensions.userId, userId),
+            eq(employeeSuspensions.status, "active")
+          )
+        )
+        .orderBy(desc(employeeSuspensions.createdAt))
+        .limit(1);
+      return activeRow ?? null;
+    });
+
+    if (expiredCheck && expiredCheck.scheduledReactivationAt <= now) {
+      const res = await processExpiredSuspensions({ organizationId, userId, now });
+      if (res.reactivatedCount > 0) {
+        return { reactivated: true, suspension: null };
+      }
+    }
+
+    if (!expiredCheck) {
+      return { reactivated: false, suspension: null };
+    }
+
+    return {
+      reactivated: false,
+      suspension: {
+        id: expiredCheck.id,
+        reason: expiredCheck.reason,
+        suspendedAt: expiredCheck.suspendedAt.toISOString(),
+        scheduledReactivationDate: expiredCheck.scheduledReactivationDate,
+        scheduledReactivationAt: expiredCheck.scheduledReactivationAt.toISOString(),
+      },
+    };
+  } catch {
+    return { reactivated: false, suspension: null };
+  }
+}
+
 export const resolveTenantContext = memoizeRequest(async (organizationId?: string) => {
   // Check request-scoped cache first if available for the requested organization
   const cached = await getCachedTenantContext(organizationId);
@@ -109,6 +185,7 @@ export const resolveTenantContext = memoizeRequest(async (organizationId?: strin
       membership: null,
       role: null,
       permissions: [] as string[],
+      suspension: null,
     };
     try {
       const cookieStore = getRequestEvent().cookies;
@@ -137,15 +214,24 @@ export const resolveTenantContext = memoizeRequest(async (organizationId?: strin
       .innerJoin(roles, eq(roles.id, memberships.roleId))
       .where(
         organizationId
-          ? and(eq(memberships.userId, user.id), eq(memberships.organizationId, organizationId), eq(memberships.status, "active"))
-          : and(eq(memberships.userId, user.id), eq(memberships.status, "active"))
+          ? and(
+              eq(memberships.userId, user.id),
+              eq(memberships.organizationId, organizationId),
+              inArray(memberships.status, ["active", "suspended"])
+            )
+          : and(eq(memberships.userId, user.id), inArray(memberships.status, ["active", "suspended"]))
       )
-      .limit(1);
+      .limit(20);
 
-    if (rows[0]) {
-      membership = rows[0].membership;
-      organization = rows[0].organization;
-      role = rows[0].role;
+    const prioritized = [...rows].sort((a, b) => {
+      if (a.membership.status === b.membership.status) return 0;
+      return a.membership.status === "active" ? -1 : 1;
+    });
+
+    if (prioritized[0]) {
+      membership = prioritized[0].membership;
+      organization = prioritized[0].organization;
+      role = prioritized[0].role;
     }
   } catch {
     // Fall back to query api if select is mocked differently in tests
@@ -155,8 +241,12 @@ export const resolveTenantContext = memoizeRequest(async (organizationId?: strin
     const findMembership = async (targetDb: { query: { memberships: { findFirst: typeof db.query.memberships.findFirst } } }) =>
       targetDb.query.memberships.findFirst({
         where: organizationId
-          ? and(eq(memberships.userId, user.id), eq(memberships.organizationId, organizationId), eq(memberships.status, "active"))
-          : and(eq(memberships.userId, user.id), eq(memberships.status, "active")),
+          ? and(
+              eq(memberships.userId, user.id),
+              eq(memberships.organizationId, organizationId),
+              inArray(memberships.status, ["active", "suspended"])
+            )
+          : and(eq(memberships.userId, user.id), inArray(memberships.status, ["active", "suspended"])),
       });
 
     membership = typeof withUserTransaction === "function"
@@ -186,6 +276,16 @@ export const resolveTenantContext = memoizeRequest(async (organizationId?: strin
     role = roleFound;
   }
 
+  let suspension: SuspensionDetails | null = null;
+  if (membership.status === "suspended") {
+    const reconciled = await reconcileSuspendedMembershipIfExpired(membership.organizationId, user.id);
+    if (reconciled.reactivated) {
+      membership = { ...membership, status: "active" };
+    } else {
+      suspension = reconciled.suspension;
+    }
+  }
+
   const compatibilityRoleKey = role.key === "ORG_ADMIN" ? "ORGANIZATION_OWNER" : role.key === "FINANCE_MANAGER" ? "FINANCE_ADMIN" : role.key;
   const permissions = (
     compatibilityRoleKey === "ORGANIZATION_OWNER"
@@ -195,7 +295,7 @@ export const resolveTenantContext = memoizeRequest(async (organizationId?: strin
         : []
   ) as string[];
 
-  const result: TenantContext = { user, organization, membership, role, permissions };
+  const result: TenantContext = { user, organization, membership, role, permissions, suspension };
 
   // Store in request-scoped cache for subsequent authorize() calls in the same request
   try {

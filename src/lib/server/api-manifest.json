@@ -474,7 +474,23 @@
       "POST"
     ],
     "source": "src/routes/api/app/employees/[employeeId]/offboard/+server.ts",
-    "review": "Not a GET handler; Organization Owner offboarding mutation"
+    "review": "Not a GET handler; Organization Owner / HR Admin offboarding mutation"
+  },
+  {
+    "route": "/api/app/employees/[employeeId]/reactivate",
+    "methods": [
+      "POST"
+    ],
+    "source": "src/routes/api/app/employees/[employeeId]/reactivate/+server.ts",
+    "review": "Not a GET handler; Organization Owner / HR Admin manual reactivation mutation"
+  },
+  {
+    "route": "/api/app/employees/[employeeId]/suspend",
+    "methods": [
+      "POST"
+    ],
+    "source": "src/routes/api/app/employees/[employeeId]/suspend/+server.ts",
+    "review": "Not a GET handler; Organization Owner / HR Admin suspension mutation"
   },
   {
     "route": "/api/app/employees/[employeeId]/onboarding",
@@ -494,6 +510,22 @@
     ],
     "source": "src/app/api/app/employees/[employeeId]/route.ts",
     "review": "UNREVIEWED full call graph; no safety inference from GET method"
+  },
+  {
+    "route": "/api/app/employees/audit",
+    "methods": [
+      "GET"
+    ],
+    "source": "src/routes/api/app/employees/audit/+server.ts",
+    "review": "Organization Owner-only employee lifecycle audit read"
+  },
+  {
+    "route": "/api/app/employees/suspensions/expire",
+    "methods": [
+      "POST"
+    ],
+    "source": "src/routes/api/app/employees/suspensions/expire/+server.ts",
+    "review": "Not a GET handler; Organization Owner / HR Admin suspension expiry mutation"
   },
   {
     "route": "/api/app/employees",
@@ -920,6 +952,14 @@
     ],
     "source": "src/app/api/health/route.ts",
     "review": "UNREVIEWED full call graph; no safety inference from GET method"
+  },
+  {
+    "route": "/api/internal/suspensions/expire",
+    "methods": [
+      "POST"
+    ],
+    "source": "src/routes/api/internal/suspensions/expire/+server.ts",
+    "review": "Internal cron / Platform Owner suspension expiry trigger"
   },
   {
     "route": "/api/platform/analytics",

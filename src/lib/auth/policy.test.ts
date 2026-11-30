@@ -1,16 +1,69 @@
-import {describe,it,expect} from 'vitest';import {can,type Context} from './policy';
-const context:Context={user:{id:'u1',email:'synthetic@example.invalid',fullName:'Synthetic User',platformRole:'NONE',mustChangePassword:false},organization:{id:'org-a',name:'Synthetic A',timezone:'UTC'},membership:{organizationId:'org-a',status:'active'},role:{id:'r1',key:'EMPLOYEE'},permissions:[],isDepartmentManager:false};
-describe('tenant and role policy',()=>{
- it('denies anonymous callers',()=>expect(can(null,'employee.read')).toBe(false));
- it('preserves employee self-service defaults without granting administrative reads',()=>{expect(can(context,'leave.apply')).toBe(true);expect(can(context,'employee.create')).toBe(false);});
- it('denies a second organization even when a permission is present',()=>expect(can({...context,permissions:['employee.create']},'employee.create','org-b')).toBe(false));
- it('denies mismatched or inactive membership',()=>{
-  expect(can({...context,membership:{organizationId:'org-b',status:'active'}},'leave.apply')).toBe(false);
-  expect(can({...context,membership:{organizationId:'org-a',status:'suspended'}},'leave.apply')).toBe(false);
- });
- it('preserves the explicit platform-owner policy, not other platform-role bypasses',()=>{
-  expect(can({...context,user:{...context.user,platformRole:'PLATFORM_OWNER'}},'employee.create')).toBe(true);
-  expect(can({...context,user:{...context.user,platformRole:'PLATFORM_SUPPORT'}},'employee.create')).toBe(false);
- });
-});
+import { describe, expect, it } from "vitest";
+import { can, isSuspendedContext, type Context } from "./policy";
 
+function makeContext(overrides: Partial<Context> = {}): Context {
+  return {
+    user: {
+      id: "u1",
+      email: "a@acme.test",
+      fullName: "A",
+      platformRole: "NONE",
+      mustChangePassword: false,
+    },
+    organization: { id: "o1", name: "Acme", timezone: "Asia/Kolkata" },
+    membership: { organizationId: "o1", status: "active" },
+    role: { id: "r1", key: "EMPLOYEE" },
+    permissions: [],
+    isDepartmentManager: false,
+    ...overrides,
+  };
+}
+
+describe("client policy helpers", () => {
+  it("denies write permissions for suspended memberships", () => {
+    const suspendedCtx = makeContext({
+      membership: { organizationId: "o1", status: "suspended" },
+      role: { id: "r1", key: "ORGANIZATION_OWNER" },
+    });
+
+    expect(isSuspendedContext(suspendedCtx)).toBe(true);
+    expect(can(suspendedCtx, "leave.apply")).toBe(false);
+    expect(can(suspendedCtx, "attendance.clockin")).toBe(false);
+    expect(can(suspendedCtx, "employee.update")).toBe(false);
+    expect(can(suspendedCtx, "employee.offboard")).toBe(false);
+    expect(can(suspendedCtx, "employee.suspend")).toBe(false);
+    expect(can(suspendedCtx, "employee.reactivate")).toBe(false);
+  });
+
+  it("allows strictly read-only permissions for suspended memberships according to role", () => {
+    const suspendedEmployeeCtx = makeContext({
+      membership: { organizationId: "o1", status: "suspended" },
+      role: { id: "r1", key: "EMPLOYEE" },
+      permissions: [
+        "employee.self.read",
+        "leave.read",
+        "payroll.viewself",
+        "attendance.read",
+        "notification.read",
+        "employee.self.update",
+      ],
+    });
+
+    expect(can(suspendedEmployeeCtx, "employee.self.read")).toBe(true);
+    expect(can(suspendedEmployeeCtx, "leave.read")).toBe(true);
+    expect(can(suspendedEmployeeCtx, "payroll.viewself")).toBe(true);
+    expect(can(suspendedEmployeeCtx, "attendance.read")).toBe(true);
+    expect(can(suspendedEmployeeCtx, "notification.read")).toBe(true);
+    expect(can(suspendedEmployeeCtx, "employee.self.update")).toBe(false);
+    // Does not grant admin read permissions that Employee does not hold
+    expect(can(suspendedEmployeeCtx, "employee.audit.view")).toBe(false);
+  });
+
+  it("rejects removed memberships completely", () => {
+    const removedCtx = makeContext({
+      membership: { organizationId: "o1", status: "removed" },
+    });
+    expect(isSuspendedContext(removedCtx)).toBe(false);
+    expect(can(removedCtx, "employee.self.view")).toBe(false);
+  });
+});

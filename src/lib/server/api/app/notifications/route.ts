@@ -1,5 +1,5 @@
 import { errorResponse, AppError } from "@/lib/errors";
-import { resolveTenantContext } from "@/modules/tenancy/context";
+import { assertActiveMembership, resolveTenantContext } from "@/modules/tenancy/context";
 import { tenantApiRead } from "@/lib/server/tenant-api-read";
 import { listNotifications, markAllNotificationsRead, unreadNotificationCount } from "@/modules/notifications/service";
 
@@ -24,4 +24,4 @@ export async function GET(request: Request) {
     return errorResponse(error);
   }
 }
-export async function PATCH(request: Request) { try { const tenant = await resolveTenantContext(); if (!tenant.organization) throw new AppError("FORBIDDEN", "Organization context is required.", 403); const body = await request.json() as { markAllRead?: boolean }; if (!body.markAllRead) throw new AppError("VALIDATION_ERROR", "markAllRead is required.", 400); return Response.json({ success: true, result: await markAllNotificationsRead(tenant.organization.id, tenant.user.id) }); } catch (error) { return errorResponse(error); } }
+export async function PATCH(request: Request) { try { const tenant = await resolveTenantContext(); if (!tenant.organization) throw new AppError("FORBIDDEN", "Organization context is required.", 403); assertActiveMembership(tenant); const body = await request.json() as { markAllRead?: boolean }; if (!body.markAllRead) throw new AppError("VALIDATION_ERROR", "markAllRead is required.", 400); return Response.json({ success: true, result: await markAllNotificationsRead(tenant.organization.id, tenant.user.id) }); } catch (error) { return errorResponse(error); } }

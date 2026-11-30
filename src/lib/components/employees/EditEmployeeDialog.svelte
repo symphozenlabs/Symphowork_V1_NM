@@ -312,8 +312,6 @@ const statusOptions:CustomSelectOption[]=$derived([
     { value: "confirmed", label: "Confirmed" },
     { value: "notice_period", label: "Notice Period" },
     { value: "inactive", label: "Inactive" },
-    { value: "resigned", label: "Resigned" },
-    { value: "terminated", label: "Terminated" },
     { value: "invited", label: "Invited" },
   ]);
 const handleSubmit = async (e: SubmitEvent) => {

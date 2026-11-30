@@ -4,7 +4,7 @@ import PendingContent from '$lib/components/loading/PendingContent.svelte';
  import { page } from '$app/state';
  import { onMount } from 'svelte';
  import type { Snippet } from 'svelte';
- import { can, type Context } from '$lib/auth/policy';
+ import { can, isSuspendedContext, type Context } from '$lib/auth/policy';
  import { isPayrollManagementRole } from '@/modules/payroll/access';
  import { APPROVAL_PERMISSIONS } from '$lib/domain/rbac/permissions';
  import { api,mutation } from '$lib/client/api';
@@ -19,6 +19,7 @@ import PendingContent from '$lib/components/loading/PendingContent.svelte';
  let reminderText=$state(''), workDate=$state('');
  const allowed=(p:string)=>context.navigationPermissions ? context.navigationPermissions.includes(p) : can(context,p);
  const owner=$derived(context.role?.key==='ORGANIZATION_OWNER');
+ const suspended=$derived(isSuspendedContext(context));
  const groups=$derived([
  { title:'Core Modules',items:[
  ['Overview','/app','LayoutDashboard'],
@@ -35,6 +36,7 @@ import PendingContent from '$lib/components/loading/PendingContent.svelte';
  ...(allowed('report.employee')?[['Reports','/app/reports','BarChart3']]:[])] },
  { title:'Administration',items:[
  ...(owner||context.isDepartmentManager||allowed('department.create')||allowed('department.manage')?[['Departments','/app/departments','Building2']]:[]),
+ ...(owner&&context.user.platformRole==='NONE'?[['Lifecycle Audit','/app/employees/audit','History']]:[]),
  ...(allowed('organization.settings.read')?[['Organization settings','/app/settings','Settings2']]:[]),
  ...(allowed('workflow.manage')?[['Workflow settings','/app/settings/workflows','Settings2']]:[])] }
  ,{title:'',items:[['Support','/app/support','LifeBuoy']]}]);
@@ -50,7 +52,7 @@ import PendingContent from '$lib/components/loading/PendingContent.svelte';
     if (alive && shouldPollChatUnread(page.url.pathname, document.hidden)) void chat();
   }, 150);
   const reminderInitTimer = setTimeout(() => {
-    if (!alive) return;
+    if (!alive || suspended) return;
     void api<{eligible:boolean;required?:boolean;completed?:boolean;shift?:{name:string;startTime:string;endTime:string};workDate?:string}>('/api/app/attendance/reminder').then(b=>{
       if(!alive)return;workDate=b.workDate??'';reminderText='You have not recorded attendance for your scheduled shift today. Please punch in to accurately capture your work hours and maintain compliance with organization attendance policies.';
       reminder=Boolean(b.eligible&&b.required&&!b.completed&&b.shift&&b.workDate)&&localStorage.getItem('sw_attendance_reminder_dismissed_'+workDate)!=='dismissed';
@@ -100,7 +102,7 @@ import PendingContent from '$lib/components/loading/PendingContent.svelte';
  <button class="rounded-lg p-2" aria-label="Sign out" onclick={()=>logoutOpen=true}><Icon name="LogOut"/></button>
  <a href="/app/profile" aria-label="Open profile" class="grid size-8 place-items-center rounded-full bg-sidebar-active text-xs font-bold text-sidebar-active-text border border-primary/15">{context.user.fullName.slice(0,2).toUpperCase()}</a></div>
  </header>
- <main class="mx-auto w-full max-w-[1440px] flex-1 p-5 md:p-8"><PendingContent path={navigating.to?.url.pathname??null}>{@render children()}</PendingContent></main></div>
+ <main class="mx-auto w-full max-w-[1440px] flex-1 p-5 md:p-8"><PendingContent path={navigating.to?.url.pathname??null}>{#if suspended}<div role="status" class="mb-6 flex items-start justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-2xs"><div class="flex items-start gap-3"><Icon name="ShieldAlert" class="mt-0.5 size-5 shrink-0 text-amber-700"/><div class="space-y-0.5"><p class="font-bold">Account Suspended — Read-Only Access</p><p class="text-xs text-amber-900">Your organization workspace access is temporarily restricted to read-only mode{context.suspension?.scheduledReactivationDate?` until ${context.suspension.scheduledReactivationDate} (${context.organization?.timezone??'UTC'})`:''}. You can view permitted pages, documents, payslips, and notifications, and sign out, while creating, editing, or submitting records is disabled.{#if context.suspension?.reason}{' '}Reason: {context.suspension.reason}{/if}</p></div></div><a href="/account/suspended" class="shrink-0 self-center rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition-colors">Account Status</a></div>{/if}{@render children()}</PendingContent></main></div>
 </div>
 <Modal bind:open={drawer} title="Navigation drawer" class="mr-auto ml-0 h-screen max-h-screen max-w-72 rounded-none bg-[#EFF4EE]">{@render navigation()}</Modal>
 <Modal bind:open={logoutOpen} title="Sign out of SymphoWork?"><p class="mb-6 text-sm text-muted">You will need to sign in again to access your workspace.</p><div class="flex justify-end gap-3"><Button variant="secondary" onclick={()=>logoutOpen=false}>Cancel</Button><Button disabled={loggingOut} onclick={logout}>{loggingOut?'Signing out…':'Sign out'}</Button></div></Modal>

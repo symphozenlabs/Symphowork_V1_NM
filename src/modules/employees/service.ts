@@ -5,10 +5,16 @@ import { recordAudit } from "@/lib/audit";
 import { AppError } from "@/lib/errors";
 import { authorize } from "@/modules/tenancy/authorization";
 import { getCachedTenantContext } from "@/modules/tenancy/context";
+import { getSessionUser } from "@/modules/identity/auth";
 import { assertEmployeeStatusTransition, assertNoSelfReporting } from "@/modules/employees/lifecycle";
 import type { EmployeeInput } from "@/modules/employees/validation";
 import { canAssignRole } from "@/modules/rbac/permissions";
 import { isHrDepartment } from "@/modules/departments/validation";
+import {
+  buildEmployeeDirectoryVisibilitySql,
+  resolveEmployeeEffectiveRole,
+  type EmployeeVisibilityViewer,
+} from "@/modules/employees/visibility";
 
 export const DEPARTMENT_REQUIRED_ROLES = [
   "MANAGER",
@@ -315,16 +321,67 @@ export async function enrichEmployeesWithRoles(
   return run(db);
 }
 
+async function resolveDirectoryViewer(
+  organizationId: string,
+  client: DbTransaction | typeof db,
+  explicitViewer?: EmployeeVisibilityViewer | null
+): Promise<EmployeeVisibilityViewer | null> {
+  if (explicitViewer?.userId) return explicitViewer;
+  try {
+    const cached = await getCachedTenantContext(organizationId);
+    if (cached?.user?.id) {
+      return {
+        userId: cached.user.id,
+        roleKey: cached.role?.key ?? null,
+        platformRole: cached.user.platformRole,
+      };
+    }
+  } catch {
+    // Fall through to session lookup
+  }
+
+  try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser?.id) return null;
+    if (sessionUser.platformRole && sessionUser.platformRole !== "NONE") {
+      return {
+        userId: sessionUser.id,
+        roleKey: null,
+        platformRole: sessionUser.platformRole,
+      };
+    }
+    const { roleKey } = await resolveEmployeeEffectiveRole(
+      organizationId,
+      { id: "", userId: sessionUser.id },
+      client
+    );
+    return {
+      userId: sessionUser.id,
+      roleKey,
+      platformRole: sessionUser.platformRole,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function listEmployees(
   organizationId: string,
   query: { search?: string; status?: string; page?: number; pageSize?: number },
-  executor?: DbTransaction | typeof db
+  executor?: DbTransaction | typeof db,
+  viewer?: EmployeeVisibilityViewer | null
 ) {
   await authorize({ organizationId, permission: "employee.read" });
   const run = async (client: DbTransaction | typeof db) => {
     const page = Math.max(query.page ?? 1, 1);
     const pageSize = Math.min(Math.max(query.pageSize ?? 25, 1), 100);
     const filters = [eq(employees.organizationId, organizationId)];
+
+    const resolvedViewer = await resolveDirectoryViewer(organizationId, client, viewer);
+    const visibilitySql = buildEmployeeDirectoryVisibilitySql(resolvedViewer);
+    if (visibilitySql) {
+      filters.push(visibilitySql);
+    }
 
     if (query.status) {
       filters.push(eq(employees.status, query.status as typeof employees.status.enumValues[number]));
@@ -922,14 +979,29 @@ export async function updateEmployee(organizationId: string, actorUserId: string
   const [current] = await client.select().from(employees).where(and(eq(employees.id, employeeId), eq(employees.organizationId, organizationId)));
   if (!current) throw new AppError("NOT_FOUND", "Employee was not found.", 404);
 
-  // Protect Organization Owner employee record from modification by other tenant roles
+  // Protect Organization Owner and HR Admin employee records from modification by unauthorized tenant roles
   const isTargetOwner = await isOrganizationOwnerEmployee(organizationId, employeeId, client);
-  if (isTargetOwner) {
-    const isActorPrivileged = await isActorPrivilegedForOwnerRecord(organizationId, actorUserId, client);
-    if (!isActorPrivileged) {
+  const isActorPrivileged = await isActorPrivilegedForOwnerRecord(organizationId, actorUserId, client);
+  if (isTargetOwner && !isActorPrivileged) {
+    throw new AppError(
+      "FORBIDDEN",
+      "The Organization Owner employee record is protected from modification by other tenant roles.",
+      403
+    );
+  }
+  if (!isActorPrivileged) {
+    const targetEffective = await resolveEmployeeEffectiveRole(organizationId, current, client);
+    if (targetEffective.roleKey === "HR_ADMIN") {
       throw new AppError(
         "FORBIDDEN",
-        "The Organization Owner employee record is protected from modification by other tenant roles.",
+        "HR Administrator employee records cannot be modified by non-owner roles.",
+        403
+      );
+    }
+    if (current.userId && current.userId === actorUserId) {
+      throw new AppError(
+        "FORBIDDEN",
+        "Use your personal profile page to update your own permitted details.",
         403
       );
     }
@@ -1069,7 +1141,16 @@ export async function updateEmployee(organizationId: string, actorUserId: string
   }
 
   if (changes.reportingManagerId !== undefined) { assertNoSelfReporting(employeeId, changes.reportingManagerId); if (changes.reportingManagerId) { const [manager] = await client.select({ id: employees.id }).from(employees).where(and(eq(employees.id, changes.reportingManagerId), eq(employees.organizationId, organizationId))); if (!manager) throw new AppError("VALIDATION_ERROR", "Reporting manager does not belong to this organization.", 400); } }
-  if (changes.status && changes.status !== current.status) assertEmployeeStatusTransition(current.status, changes.status);
+  if (changes.status && changes.status !== current.status) {
+    if (["exited", "resigned", "terminated"].includes(changes.status)) {
+      throw new AppError(
+        "FORBIDDEN",
+        "Direct status updates to resigned, terminated, or exited are not permitted. Use Manage Employee Access to offboard an employee.",
+        403
+      );
+    }
+    assertEmployeeStatusTransition(current.status, changes.status);
+  }
 
   const targetDeptId = changes.departmentId !== undefined ? changes.departmentId : current.departmentId;
   if (changes.teamId) {
@@ -1165,6 +1246,10 @@ export async function getOrEnsureEmployeeForUser(
     .from(employees)
     .where(and(eq(employees.organizationId, organizationId), eq(employees.userId, userId)))) ?? [];
   if (existing) return existing;
+
+  if (context?.membership && context.membership.status !== "active") {
+    throw new AppError("FORBIDDEN", "An active organization membership is required.", 403);
+  }
 
   // 2. Fetch user identity
   const user = context?.user ?? (await client.query.users?.findFirst({ where: eq(users.id, userId) })) ?? (await client.select().from(users).where(eq(users.id, userId)))[0];

@@ -5,8 +5,10 @@ import Button from "$lib/components/ui/Button.svelte";
 
 import {untrack} from "svelte";
 import {page as routePage,navigating} from "$app/state";
+import {isSuspendedContext,type Context} from "$lib/auth/policy";
 import {goto,invalidateAll} from "$app/navigation";
 import {notify} from "$lib/client/toast";
+const isReadOnly=$derived(isSuspendedContext((routePage?.data as {context?:Context}|undefined)?.context));
 let attendanceDate=$state("");
 let useDate=$state(false);
 type RecordRow = { id: string; attendanceDate: string; status: string };
@@ -99,10 +101,12 @@ const submit = async (event: SubmitEvent) => {
         </select>{/if}
         <Input type="datetime-local" aria-label="Requested in" value={requestedIn} onchange={(event) => setRequestedIn(event.currentTarget.value)} />
         <Input type="datetime-local" aria-label="Requested out" value={requestedOut} onchange={(event) => setRequestedOut(event.currentTarget.value)} />
-        <Input required placeholder="Reason" value={reason} oninput={(event) => setReason(event.currentTarget.value)} />
-        <Button type="submit" disabled={busy}>
-          {#if busy}{"Submitting…"}{:else}{"Submit request"}{/if}
-        </Button>
+        <Input required placeholder="Reason" disabled={busy || isReadOnly} value={reason} oninput={(event) => setReason(event.currentTarget.value)} />
+        {#if !isReadOnly}
+          <Button type="submit" disabled={busy}>
+            {#if busy}{"Submitting…"}{:else}{"Submit request"}{/if}
+          </Button>
+        {/if}
       </form>
       {#if error}<p role="alert" class="text-sm text-danger">{error}</p>{/if}
       {#if message}<p role="status" class="text-sm text-success">{message}</p>{/if}
